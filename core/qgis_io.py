@@ -20,6 +20,7 @@ from qgis.core import (QgsField, QgsFeature, QgsGeometry, QgsPoint,
 from qgis.PyQt.QtCore import QVariant
 
 from .model import Network, Node, Link, Pattern, Curve, EpanetError
+from .units import Units
 from . import constants as C
 
 # Alias tables: canonical field -> accepted spellings.
@@ -109,6 +110,17 @@ def _as_float(value, default=None):
         return default
 
 
+def _units(net):
+    return Units(net.options.flow_units)
+
+
+def _to_internal(value, factor):
+    """Convert a display-unit value into the engine's internal units."""
+    if not factor:
+        return value
+    return value / factor
+
+
 class ModelIO(object):
     """Reads and writes hydraulic models through QGIS layers."""
 
@@ -121,7 +133,14 @@ class ModelIO(object):
     def from_layers(self, node_layer, link_layer=None,
                     flow_units=C.EN_GPM, headloss=C.EN_HW,
                     duration=0, hyd_step=3600):
-        """Build a Network from a point layer and an optional line layer."""
+        """Build a Network from a point layer and an optional line layer.
+
+        Attribute values are read in the same units EPANET uses for INP
+        files, i.e. they follow the flow-unit system: with US flow units
+        elevation and length are feet and diameter inches; with SI flow
+        units they are metres and millimetres. Demands and flows are always
+        in the selected flow unit.
+        """
         net = Network()
         net.options.flow_units = flow_units
         net.options.headloss = headloss
@@ -144,6 +163,7 @@ class ModelIO(object):
         fields = _field_map(layer, NODE_ALIASES)
         if "id" not in fields:
             raise EpanetError(200, "The node layer needs an ID field.")
+        u = _units(net)
         seen = {}
         iterable = layer.getFeatures()
         for feat in iterable:
@@ -164,8 +184,10 @@ class ModelIO(object):
             pt = feat.geometry().asPoint() if feat.geometry() else None
             if pt is not None and elev is None:
                 elev = pt.y()
-            node.elev = elev if elev is not None else 0.0
-            node.base_demand = demand if ntype == C.EN_JUNCTION else 0.0
+            node.elev = _to_internal(elev if elev is not None else 0.0,
+                                    u.elev)
+            node.base_demand = (_to_internal(demand, u.flow)
+                                if ntype == C.EN_JUNCTION else 0.0)
             pat = _raw(feat, fields.get("pattern"))
             node.pattern = str(pat).strip() if pat else None
             emitter = _as_float(_raw(feat, fields.get("emitter")), 0.0)
@@ -183,6 +205,7 @@ class ModelIO(object):
 
     def _read_links(self, net, layer):
         fields = _field_map(layer, LINK_ALIASES)
+        u = _units(net)
         for need in ("id", "from", "to"):
             if need not in fields:
                 raise EpanetError(
@@ -214,8 +237,9 @@ class ModelIO(object):
             length = _as_float(_raw(feat, fields.get("length")), 0.0)
             if feat.geometry() is not None and not length:
                 length = feat.geometry().length()
-            link.length = max(length or 0.0, 1.0)
-            link.diameter = _as_float(_raw(feat, fields.get("diameter")), 12.0)
+            link.length = max(_to_internal(length or 0.0, u.length), 1.0)
+            link.diameter = _to_internal(
+                _as_float(_raw(feat, fields.get("diameter")), 12.0), u.diam)
             link.roughness = _as_float(_raw(feat, fields.get("roughness")), 130.0)
             link.minor_loss = _as_float(_raw(feat, fields.get("minorloss")), 0.0)
             status = _raw(feat, fields.get("status"))
@@ -241,9 +265,7 @@ class ModelIO(object):
     # ------------------------------------------------------------------
     def write_results(self, net, node_layer, link_layer=None):
         """Add result fields to the layers and fill them in."""
-        u_display = net.options.flow_units
-        from .units import Units
-        u = Units(u_display)
+        u = _units(net)
 
         self._ensure_fields(
             node_layer,
