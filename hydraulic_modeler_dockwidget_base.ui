@@ -16,6 +16,67 @@
   <widget class="QWidget" name="dockWidgetContents">
    <layout class="QVBoxLayout" name="verticalLayout">
     <item>
+     <widget class="QGroupBox" name="projectGroup">
+      <property name="title">
+       <string>Project</string>
+      </property>
+      <layout class="QGridLayout" name="projectGrid">
+       <item row="0" column="0">
+        <widget class="QLabel" name="directoryLabel">
+         <property name="text">
+          <string>Directory</string>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="directoryEdit">
+         <property name="placeholderText">
+          <string>Choose where the project is stored</string>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="2">
+        <widget class="QToolButton" name="browseButton">
+         <property name="text">
+          <string>...</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="nameLabel">
+         <property name="text">
+          <string>Name</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1" colspan="2">
+        <widget class="QLineEdit" name="projectNameEdit">
+         <property name="placeholderText">
+          <string>Project name</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="formatLabel">
+         <property name="text">
+          <string>Data format</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1" colspan="2">
+        <widget class="QComboBox" name="formatCombo"/>
+       </item>
+       <item row="3" column="0" colspan="3">
+        <widget class="QPushButton" name="createProjectButton">
+         <property name="text">
+          <string>Create project</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
      <widget class="QGroupBox" name="sourceGroup">
       <property name="title">
        <string>Model source</string>

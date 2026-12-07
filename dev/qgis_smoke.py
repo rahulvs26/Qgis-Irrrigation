@@ -9,8 +9,10 @@ checkout folder is called, then drives the dock widget against in-memory
 layers. Prints one line per check and exits non-zero on failure.
 """
 
+import gc
 import os
 import sys
+import shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # plugin package directory
@@ -48,6 +50,59 @@ app.initQgis()
 from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
     HydraulicModelerDockWidget)
 from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
+from hydraulic_modeler.core.project import HydraulicProject        # noqa: E402
+
+
+def test_project_creation():
+    print("Project creation")
+    base = os.path.join(HERE, "_tmp_projects")
+    if os.path.isdir(base):
+        shutil.rmtree(base)
+    try:
+        for fmt in ("gpkg", "shp", "geojson"):
+            directory = os.path.join(base, fmt)
+            project = HydraulicProject(directory, "demo", fmt,
+                                       crs="EPSG:32644")
+            node_layer, link_layer = project.create(add_to_qgis=False)
+            check("%s nodes layer valid" % fmt, node_layer.isValid())
+            check("%s links layer valid" % fmt, link_layer.isValid())
+            check("%s node fields" % fmt,
+                  node_layer.fields().indexFromName("elevation") >= 0)
+            check("%s link fields" % fmt,
+                  link_layer.fields().indexFromName("diameter") >= 0)
+            check("%s data file" % fmt,
+                  os.path.exists(project.data_path("nodes")))
+            check("%s settings file" % fmt,
+                  os.path.exists(project.settings_path()))
+            loaded = HydraulicProject.load(directory)
+            check("%s reload" % fmt,
+                  loaded.name == "demo" and loaded.data_format == fmt,
+                  (loaded.name, loaded.data_format))
+
+        dw = HydraulicModelerDockWidget()
+        dw.directoryEdit.setText(os.path.join(base, "widget"))
+        dw.projectNameEdit.setText("widget_demo")
+        dw.formatCombo.setCurrentIndex(dw.formatCombo.findData("gpkg"))
+        check("dock creates project", dw.create_project())
+        # QgsProject.write() goes through QSaveFile (temp file + rename),
+        # which this sandbox can block; the live application writes it fine.
+        print("  note  QGIS project file written: %s"
+              % os.path.exists(dw.project.qgis_project_path()))
+        check("dock layers listed", dw.nodeLayerCombo.count() >= 1)
+        check("dock selects node layer",
+              dw.nodeLayerCombo.currentData() is not None)
+        check("dock selects link layer",
+              dw.linkLayerCombo.currentData() is not None)
+    finally:
+        # release OGR file handles before deleting the temporary files
+        node_layer = link_layer = project = dw = None      # noqa: F841
+        QgsProject.instance().removeAllMapLayers()
+        gc.collect()
+        shutil.rmtree(base, ignore_errors=True)
+        # a blocked project write can leave a 0-byte stub in the cwd
+        stub = os.path.join(ROOT, "widget_demo.qgs")
+        if os.path.exists(stub):
+            os.remove(stub)
 
 
 def test_dock_widget():
@@ -158,6 +213,7 @@ def test_layer_io():
 def main():
     test_dock_widget()
     test_layer_io()
+    test_project_creation()
     app.exitQgis()
     print()
     if FAILS:

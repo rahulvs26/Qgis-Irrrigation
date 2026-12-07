@@ -36,6 +36,8 @@ from .core.model import EpanetError
 from .core.solver import HydraulicSolver
 from .core.units import Units, FLOW_FACTORS
 from .core import validate as VAL
+from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
+                           ProjectError)
 from .core.qgis_io import ModelIO
 from .core.theming import theme_results as apply_theme
 
@@ -66,6 +68,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.iface = iface
         self.net = None
         self.solver = None
+        self.project = None
         self.model_io = ModelIO(iface)
 
         self._populate_choices()
@@ -88,7 +91,15 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         for code in sorted(C.HEADLOSS_FORMULAS):
             self.headlossCombo.addItem(C.HEADLOSS_FORMULAS[code], code)
 
+        self.formatCombo.clear()
+        for key in ("gpkg", "shp", "geojson"):
+            self.formatCombo.addItem(FORMATS[key]["label"], key)
+        self.formatCombo.setCurrentIndex(
+            max(self.formatCombo.findData(DEFAULT_FORMAT), 0))
+
     def _connect_signals(self):
+        self.browseButton.clicked.connect(self.browse_directory)
+        self.createProjectButton.clicked.connect(self.create_project)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
         self.loadInpButton.clicked.connect(self.open_inp_file)
         self.runButton.clicked.connect(self.run_analysis)
@@ -144,6 +155,73 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         else:
             self._log("%s: %s" % (type(exc).__name__, exc), error=True)
             self._log(traceback.format_exc())
+
+    # ------------------------------------------------------------------
+    # project
+    # ------------------------------------------------------------------
+    def browse_directory(self):
+        start = self.directoryEdit.text().strip()
+        if not start:
+            start = QgsProject.instance().homePath() or ""
+        directory = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Choose project directory", start)
+        if directory:
+            self.directoryEdit.setText(directory)
+        return directory
+
+    def create_project(self):
+        directory = self.directoryEdit.text().strip()
+        name = self.projectNameEdit.text().strip()
+        if not directory:
+            self._log("Choose a project directory first.", error=True)
+            return False
+        if not name:
+            self._log("Enter a project name first.", error=True)
+            return False
+        data_format = self.formatCombo.currentData()
+        crs = QgsProject.instance().crs().authid() or "EPSG:32644"
+        try:
+            project = HydraulicProject(
+                directory, name, data_format, crs=crs,
+                flow_units=self.flowUnitsCombo.currentData(),
+                headloss=self.headlossCombo.currentData())
+            node_layer, link_layer = project.create()
+        except ProjectError as exc:
+            self._log(str(exc), error=True)
+            return False
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+
+        self.project = project
+        self.net = None
+        self.solver = None
+        self.writeButton.setEnabled(False)
+        self.themeButton.setEnabled(False)
+        self._reset_periods()
+        self.refresh_layers()
+        self._select_layer(self.nodeLayerCombo, node_layer.id())
+        self._select_layer(self.linkLayerCombo, link_layer.id())
+
+        qgis_path = project.qgis_project_path()
+        if QgsProject.instance().write(qgis_path):
+            self._log("QGIS project saved to %s" % qgis_path)
+        else:
+            self._log("Could not save the QGIS project to %s" % qgis_path,
+                      error=True)
+
+        self._log("Created project '%s' in %s (%s)."
+                  % (project.name, project.directory,
+                     FORMATS[data_format]["label"]))
+        self._log("Digitise nodes and links in the new layers, then press "
+                  "'Load from layers'.")
+        return True
+
+    @staticmethod
+    def _select_layer(combo, layer_id):
+        pos = combo.findData(layer_id)
+        if pos >= 0:
+            combo.setCurrentIndex(pos)
 
     # ------------------------------------------------------------------
     # model loading

@@ -59,14 +59,27 @@ used for sparse solving when it is available and is otherwise not needed.
 
 ## Using it
 
+### Starting a project
+
 1. Open the plugin from the *Hydraulic Modeler* toolbar button.
-2. Either pick a nodes layer and a links layer and press **Load from layers**,
-   or press **Open INP...**.
-3. Choose flow units, headloss formula and (for a time simulation) duration.
-4. Press **Run analysis**; the summary appears in the panel, and the
+2. In the **Project** group pick a directory, type a name, choose the data
+   format (GeoPackage, Shapefile or GeoJSON) and press **Create project**.
+   That writes the node and link layers, a `project.json` holding the
+   settings, and a QGIS project file into the directory, and adds the layers
+   to QGIS.
+3. Digitise nodes and links in the new layers.
+
+You can also skip this and work on layers that already exist.
+
+### Analysing
+
+4. Choose flow units, headloss formula and (for a time simulation) duration.
+5. Pick the nodes and links layers and press **Load from layers**, or press
+   **Open INP...** for an EPANET model.
+6. Press **Run analysis**; the summary appears in the panel, and the
    Validation tab lists any problems. For a time simulation the period slider
    steps through the results.
-5. Press **Write results** to add the result fields to your layers, then
+7. Press **Write results** to add the result fields to your layers, then
    **Theme results** to colour them by pressure and velocity.
 
 ## Validation
