@@ -12,10 +12,13 @@ from .units import Units                                          # noqa: F401
 from .inp import read_inp, write_inp, InpReader, InpWriter        # noqa: F401
 from .solver import HydraulicSolver                               # noqa: F401
 from .toolkit import EpanetToolkit                                # noqa: F401
+from .validate import (validate_network, validate_results,          # noqa: F401
+                       Issue)
 
 __all__ = [
     "Network", "Node", "Link", "Pattern", "Curve", "Control",
     "Options", "Times", "EpanetError", "Units",
     "read_inp", "write_inp", "InpReader", "InpWriter",
     "HydraulicSolver", "EpanetToolkit",
+    "validate_network", "validate_results", "Issue",
 ]

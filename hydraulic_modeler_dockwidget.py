@@ -22,6 +22,7 @@
  ***************************************************************************/
 """
 
+import math
 import os
 import traceback
 
@@ -34,7 +35,9 @@ from .core.inp import read_inp, write_inp
 from .core.model import EpanetError
 from .core.solver import HydraulicSolver
 from .core.units import Units, FLOW_FACTORS
+from .core import validate as VAL
 from .core.qgis_io import ModelIO
+from .core.theming import theme_results as apply_theme
 
 FORM_CLASS, _ = uic.loadUiType(
     os.path.join(
@@ -44,6 +47,12 @@ FORM_CLASS, _ = uic.loadUiType(
     # Use the real package name so the plugin also loads when its folder is
     # not called ``hydraulic_modeler`` (e.g. straight from a git clone).
     import_from=__package__ or 'hydraulic_modeler')
+
+_LEVEL_COLORS = {
+    VAL.ERROR: "#c0392b",
+    VAL.WARNING: "#d35400",
+    VAL.INFO: "#2c3e50",
+}
 
 
 class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
@@ -62,8 +71,11 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self._populate_choices()
         self._connect_signals()
         self.refresh_layers()
+        self._reset_periods()
         self._log("Ready. Choose layers or open an INP file.")
 
+    # ------------------------------------------------------------------
+    # setup
     # ------------------------------------------------------------------
     def _populate_choices(self):
         self.flowUnitsCombo.clear()
@@ -81,7 +93,9 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.loadInpButton.clicked.connect(self.open_inp_file)
         self.runButton.clicked.connect(self.run_analysis)
         self.writeButton.clicked.connect(self.write_results)
-        self.clearButton.clicked.connect(self.resultsText.clear)
+        self.themeButton.clicked.connect(self.theme_results)
+        self.clearButton.clicked.connect(self.clear_output)
+        self.periodSlider.valueChanged.connect(self._on_period_changed)
         QgsProject.instance().layerWasAdded.connect(self.refresh_layers)
         QgsProject.instance().layersRemoved.connect(self.refresh_layers)
 
@@ -103,6 +117,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             combo.blockSignals(False)
 
     # ------------------------------------------------------------------
+    # output helpers
+    # ------------------------------------------------------------------
     def _log(self, text, error=False):
         color = "#c0392b" if error else "#2c3e50"
         self.resultsText.append(
@@ -111,12 +127,26 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
     def _log_html(self, html):
         self.resultsText.append(html)
 
+    def clear_output(self):
+        self.resultsText.clear()
+        self.validationText.clear()
+
     def _selected_layer(self, combo):
         layer_id = combo.currentData()
         if not layer_id:
             return None
         return QgsProject.instance().mapLayer(layer_id)
 
+    def _report_exception(self, exc):
+        if isinstance(exc, EpanetError):
+            self._log("EPANET error %s: %s" % (exc.code, exc.message),
+                      error=True)
+        else:
+            self._log("%s: %s" % (type(exc).__name__, exc), error=True)
+            self._log(traceback.format_exc())
+
+    # ------------------------------------------------------------------
+    # model loading
     # ------------------------------------------------------------------
     def load_from_layers(self):
         node_layer = self._selected_layer(self.nodeLayerCombo)
@@ -136,8 +166,11 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             return False
         self.solver = None
         self.writeButton.setEnabled(False)
+        self.themeButton.setEnabled(False)
+        self._reset_periods()
         self._log("Loaded %d nodes and %d links from layers."
                   % (self.net.node_count, self.net.link_count))
+        self._validate_model()
         return True
 
     def open_inp_file(self):
@@ -153,6 +186,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             return False
         self.solver = None
         self.writeButton.setEnabled(False)
+        self.themeButton.setEnabled(False)
+        self._reset_periods()
         self.flowUnitsCombo.setCurrentIndex(
             max(self.flowUnitsCombo.findData(self.net.options.flow_units), 0))
         self.headlossCombo.setCurrentIndex(
@@ -161,8 +196,11 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self._log("Opened %s: %d nodes, %d links, %d patterns."
                   % (os.path.basename(path), self.net.node_count,
                      self.net.link_count, len(self.net.patterns)))
+        self._validate_model()
         return True
 
+    # ------------------------------------------------------------------
+    # analysis
     # ------------------------------------------------------------------
     def run_analysis(self):
         if self.net is None and not self.load_from_layers():
@@ -185,27 +223,79 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self.writeButton.setEnabled(True)
+        self._populate_periods()
         self._show_summary()
+        self._validate_results()
         return True
 
     # ------------------------------------------------------------------
-    def _show_summary(self):
+    # period browser
+    # ------------------------------------------------------------------
+    def _reset_periods(self):
+        self.periodSlider.blockSignals(True)
+        self.periodSlider.setMaximum(0)
+        self.periodSlider.setValue(0)
+        self.periodSlider.blockSignals(False)
+        self.periodSlider.setEnabled(False)
+        self.periodValueLabel.setText("0:00 / 0:00")
+
+    def _populate_periods(self):
+        periods = self.net.periods if self.net is not None else []
+        count = len(periods)
+        self.periodSlider.blockSignals(True)
+        self.periodSlider.setMaximum(max(count - 1, 0))
+        self.periodSlider.setValue(max(count - 1, 0))
+        self.periodSlider.blockSignals(False)
+        self.periodSlider.setEnabled(count > 1)
+        self._update_period_label()
+        if count > 1:
+            self.resultsTabs.setCurrentWidget(self.summaryTab)
+
+    def _update_period_label(self):
+        periods = self.net.periods if self.net is not None else []
+        if not periods:
+            self.periodValueLabel.setText("0:00 / 0:00")
+            return
+        index = self.periodSlider.value()
+        now = periods[index]["time"]
+        end = periods[-1]["time"]
+        self.periodValueLabel.setText("%s / %s" % (_clock(now), _clock(end)))
+
+    def _on_period_changed(self, value):
+        self._update_period_label()
+        self._show_summary(value)
+
+    # ------------------------------------------------------------------
+    # summary
+    # ------------------------------------------------------------------
+    def _show_summary(self, period_index=None):
         net = self.net
+        if net is None:
+            return
+        if period_index is None:
+            period_index = self.periodSlider.value()
+        t, node_rows, link_rows = net.results_at(period_index)
         u = Units(net.options.flow_units)
+        heading = "Hydraulic solution"
+        if net.periods:
+            heading += " at %s" % _clock(t)
         self._log_html(
-            "<b>Hydraulic solution</b> &mdash; %s, %s, %d period(s)"
-            % (u.flow_unit_name,
+            "<b>%s</b> &mdash; %s, %s, %d period(s)"
+            % (heading, u.flow_unit_name,
                C.HEADLOSS_FORMULAS.get(net.options.headloss, "H-W"),
-               max(self.net.times.periods, 1)))
+               max(net.period_count, 1)))
+
         rows = ["<table border='0' cellspacing='0' cellpadding='2'>",
                 "<tr><th align='left'>Node</th><th align='right'>Demand</th>"
                 "<th align='right'>Head</th><th align='right'>Pressure</th></tr>"]
-        for n in net.nodes:
+        for n, head, demand in node_rows:
+            pressure = (head - n.elev) * u.pressure
+            color = " style='color:#c0392b'" if pressure < 0 else ""
             rows.append(
-                "<tr><td>%s</td><td align='right'>%.2f</td>"
+                "<tr%s><td>%s</td><td align='right'>%.2f</td>"
                 "<td align='right'>%.2f</td><td align='right'>%.2f</td></tr>"
-                % (_escape(n.id), n.demand * u.flow, n.head * u.head,
-                   n.pressure_head * u.pressure))
+                % (color, _escape(n.id), demand * u.flow, head * u.head,
+                   pressure))
         rows.append("</table>")
         self._log_html("".join(rows))
 
@@ -213,21 +303,55 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 "<tr><th align='left'>Link</th><th align='right'>Flow</th>"
                 "<th align='right'>Velocity</th>"
                 "<th align='right'>Headloss</th></tr>"]
-        for l in net.links:
+        for l, flow, status, headloss in link_rows:
             velocity = 0.0
             if l.diameter > 0:
-                import math
                 area = math.pi * l.diameter * l.diameter / 4.0
-                velocity = abs(l.flow) / area
+                velocity = abs(flow) / area
             rows.append(
                 "<tr><td>%s</td><td align='right'>%.2f</td>"
                 "<td align='right'>%.2f</td><td align='right'>%.3f</td></tr>"
-                % (_escape(l.id), l.flow * u.flow,
-                   velocity * u.velocity,
-                   abs(l.headloss) * u.headloss))
+                % (_escape(l.id), flow * u.flow,
+                   velocity * u.velocity, abs(headloss) * u.headloss))
         rows.append("</table>")
         self._log_html("".join(rows))
 
+    # ------------------------------------------------------------------
+    # validation
+    # ------------------------------------------------------------------
+    def _validate_model(self):
+        if self.net is None:
+            return
+        issues = VAL.validate_network(self.net)
+        self._show_issues(issues, "Model validation")
+        errors = [i for i in issues if i.level == VAL.ERROR]
+        if errors:
+            self.resultsTabs.setCurrentWidget(self.validationTab)
+
+    def _validate_results(self):
+        if self.net is None:
+            return
+        issues = VAL.validate_results(self.net)
+        self._show_issues(issues, "Result validation")
+
+    def _show_issues(self, issues, title):
+        self.validationText.append("<b>%s</b> &mdash; %s"
+                                   % (_escape(title), VAL.summary(issues)))
+        if not issues:
+            return
+        items = []
+        for issue in issues:
+            color = _LEVEL_COLORS.get(issue.level, "#2c3e50")
+            element = (" <i>[%s]</i>" % _escape(issue.element)
+                       if issue.element else "")
+            items.append(
+                "<li><span style='color:%s'><b>%s</b></span>: %s%s</li>"
+                % (color, issue.level.upper(), _escape(issue.message),
+                   element))
+        self.validationText.append("<ul>%s</ul>" % "".join(items))
+
+    # ------------------------------------------------------------------
+    # writing and theming
     # ------------------------------------------------------------------
     def write_results(self):
         if self.net is None or self.solver is None:
@@ -245,17 +369,25 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self._log("Results written to the layer attribute table.")
+        self.themeButton.setEnabled(True)
+        return True
+
+    def theme_results(self):
+        node_layer = self._selected_layer(self.nodeLayerCombo)
+        link_layer = self._selected_layer(self.linkLayerCombo)
+        if node_layer is None:
+            self._log("Select the nodes layer to theme.", error=True)
+            return False
+        try:
+            messages = apply_theme(node_layer, link_layer)
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        for message in messages:
+            self._log(message)
         return True
 
     # ------------------------------------------------------------------
-    def _report_exception(self, exc):
-        if isinstance(exc, EpanetError):
-            self._log("EPANET error %s: %s" % (exc.code, exc.message),
-                      error=True)
-        else:
-            self._log("%s: %s" % (type(exc).__name__, exc), error=True)
-            self._log(traceback.format_exc())
-
     def closeEvent(self, event):
         self.closingPlugin.emit()
         event.accept()
@@ -264,3 +396,10 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
 def _escape(text):
     return (str(text).replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;"))
+
+
+def _clock(seconds):
+    seconds = int(round(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes = rest // 60
+    return "%d:%02d" % (hours, minutes)

@@ -33,7 +33,16 @@ independent solver.
 - **Results**
   - Heads, pressures, demands, flows, velocities, headlosses and statuses are
     written back to the layer attribute tables
+  - Extended-period results browser: a slider steps through every stored period
   - On-screen summary tables in the dock widget
+- **Validation**
+  - Before solving: unconnected or isolated nodes, no reservoir/tank,
+    zero diameters, bad tank levels, dangling controls, pumps without curves
+  - After solving: negative and low pressures, tanks at their limits
+  - Findings are grouped by severity in the Validation tab
+- **Theming**
+  - One click applies graduated symbology to the result fields
+    (pressure on nodes, velocity on links) with configurable ramps
 - **EPANET Toolkit API**
   `core/toolkit.py` exposes the classic `EN*` call surface (`ENopen`,
   `ENsolveH`, `ENgetnodevalue`, `ENgetcurve`, ...) backed by the same engine,
@@ -54,8 +63,11 @@ used for sparse solving when it is available and is otherwise not needed.
 2. Either pick a nodes layer and a links layer and press **Load from layers**,
    or press **Open INP...**.
 3. Choose flow units, headloss formula and (for a time simulation) duration.
-4. Press **Run analysis**; the summary appears in the panel.
-5. Press **Write results** to add the result fields to your layers.
+4. Press **Run analysis**; the summary appears in the panel, and the
+   Validation tab lists any problems. For a time simulation the period slider
+   steps through the results.
+5. Press **Write results** to add the result fields to your layers, then
+   **Theme results** to colour them by pressure and velocity.
 
 ## Validation
 

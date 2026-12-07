@@ -304,6 +304,9 @@ class Network(object):
         self.total_demand = 0.0
         self.total_headloss = 0.0
         self.diagnostics = []
+        # stored extended-period snapshots (filled by the solver)
+        self.periods = []
+        self.report_times = []
 
     # -- construction helpers ----------------------------------------------
     def add_node(self, node):
@@ -358,6 +361,35 @@ class Network(object):
     @property
     def junctions(self):
         return [n for n in self.nodes if n.is_junction]
+
+    # -- stored simulation periods ----------------------------------------
+    @property
+    def period_count(self):
+        return len(self.periods)
+
+    def results_at(self, period_index):
+        """Results of one stored period.
+
+        Returns ``(time, node_rows, link_rows)`` where ``node_rows`` holds
+        ``(node, head, demand)`` tuples and ``link_rows`` holds
+        ``(link, flow, status, headloss)`` tuples.  ``period_index`` is
+        clamped to the available periods.
+        """
+        if not self.periods:
+            nodes = [(n, n.head, n.demand) for n in self.nodes]
+            links = [(l, l.flow, l.status, l.headloss) for l in self.links]
+            return 0, nodes, links
+        index = max(0, min(int(period_index), len(self.periods) - 1))
+        snap = self.periods[index]
+        loss = snap.get("link_headloss")
+        nodes = [(n, float(snap["node_head"][i]),
+                  float(snap["node_demand"][i]))
+                 for i, n in enumerate(self.nodes)]
+        links = [(l, float(snap["link_flow"][i]),
+                  snap["link_status"][i],
+                  float(loss[i]) if loss is not None else l.headloss)
+                 for i, l in enumerate(self.links)]
+        return snap["time"], nodes, links
 
     def __repr__(self):
         return "<Network %d nodes, %d links>" % (

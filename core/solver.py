@@ -630,6 +630,7 @@ class HydraulicSolver(object):
             "node_head": np.array([n.head for n in self.nodes]),
             "node_demand": np.array([n.demand for n in self.nodes]),
             "link_flow": np.array([l.flow for l in self.links]),
+            "link_headloss": np.array([l.headloss for l in self.links]),
             "link_status": [l.status for l in self.links],
             "tank_level": np.array([n.tank_level for n in self.nodes]),
         }
@@ -642,6 +643,8 @@ class HydraulicSolver(object):
         for i, l in enumerate(self.links):
             l.flow = float(snap["link_flow"][i])
             l.status = snap["link_status"][i]
+            if "link_headloss" in snap:
+                l.headloss = float(snap["link_headloss"][i])
 
     # ------------------------------------------------------------------
     # derived results

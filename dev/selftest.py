@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from core import read_inp, write_inp                    # noqa: E402
 from core import constants as C                        # noqa: E402
+from core import validate as VAL                       # noqa: E402
 from core.model import Network, Node, Link, Curve      # noqa: E402
 from core.solver import HydraulicSolver                 # noqa: E402
 from core.toolkit import EpanetToolkit                  # noqa: E402
@@ -225,6 +226,64 @@ def test_tank_volume_curve():
           solver._tank_level(t, 1250.0))
 
 
+def test_period_browser():
+    print("Period results")
+    net = read_inp(os.path.join(HERE, "net3.inp"))
+    HydraulicSolver(net).run_extended()
+    check("period count", net.period_count == 5, net.period_count)
+    t0, nodes0, links0 = net.results_at(0)
+    t_end, nodes_end, _ = net.results_at(net.period_count - 1)
+    check("first time", t0 == 0, t0)
+    check("last time", t_end == 4 * 3600, t_end)
+    h0 = dict((n.id, h) for n, h, _d in nodes0)["T1"]
+    h_end = dict((n.id, h) for n, h, _d in nodes_end)["T1"]
+    check("tank head changed", h_end > h0, (h0, h_end))
+    check("index clamped", net.results_at(999)[0] == t_end)
+    check("headloss stored", all(hl == hl for _l, _q, _s, hl in links0))
+    check("demand stored", all(d == d for _n, _h, d in nodes0))
+
+
+def test_validation():
+    print("Model validation")
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    issues = VAL.validate_network(net)
+    errors = [str(i) for i in issues if i.level == VAL.ERROR]
+    check("net2 has no errors", not errors, errors)
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    orphan = Node("ORPHAN", C.EN_JUNCTION)
+    net.add_node(orphan)
+    codes = {i.code for i in VAL.validate_network(net)}
+    check("unconnected node found", "unconnected" in codes, codes)
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    for n in net.nodes:
+        n.type = C.EN_JUNCTION
+    codes = {i.code for i in VAL.validate_network(net)}
+    check("missing fixed head", "no-fixed-head" in codes, codes)
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    net.links[0].diameter = 0.0
+    codes = {i.code for i in VAL.validate_network(net)}
+    check("zero diameter", "no-diameter" in codes, codes)
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    net.get_node("T1").tank_minlevel = 30.0
+    net.get_node("T1").tank_maxlevel = 10.0
+    codes = {i.code for i in VAL.validate_network(net)}
+    check("bad tank levels", "tank-levels" in codes, codes)
+
+    # result validation: starve the network so pressures go negative
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    net.get_node("R1").elev = 90.0
+    HydraulicSolver(net).solve()
+    results = VAL.validate_results(net)
+    codes = {i.code for i in results}
+    check("negative pressure flagged", "negative-pressure" in codes, codes)
+    check("summary text", "warning" in VAL.summary(results),
+          VAL.summary(results))
+
+
 def main():
     test_options()
     test_steady_state()
@@ -232,6 +291,8 @@ def main():
     test_roundtrip()
     test_toolkit()
     test_tank_volume_curve()
+    test_period_browser()
+    test_validation()
     print()
     if FAILS:
         print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))

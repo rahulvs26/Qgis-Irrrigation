@@ -56,7 +56,8 @@ def test_dock_widget():
     check("constructed", dw is not None)
     for name in ("nodeLayerCombo", "linkLayerCombo", "flowUnitsCombo",
                  "headlossCombo", "durationSpin", "runButton", "writeButton",
-                 "resultsText"):
+                 "themeButton", "periodSlider", "periodValueLabel",
+                 "resultsTabs", "resultsText", "validationText"):
         check("has %s" % name, hasattr(dw, name))
     check("flow unit choices", dw.flowUnitsCombo.count() == 10,
           dw.flowUnitsCombo.count())
@@ -68,6 +69,19 @@ def test_dock_widget():
     check("run analysis", dw.run_analysis())
     check("periods", dw.net.times.periods == 5, dw.net.times.periods)
     check("report written", "<table" in dw.resultsText.toHtml())
+    check("period slider enabled", dw.periodSlider.isEnabled())
+    check("period slider range", dw.periodSlider.maximum() == 4,
+          dw.periodSlider.maximum())
+    check("validation tab filled",
+          "Result validation" in dw.validationText.toPlainText())
+
+    # stepping back through the simulation redraws the summary
+    before = dw.resultsText.toPlainText()
+    dw.periodSlider.setValue(0)
+    after = dw.resultsText.toPlainText()
+    check("period change redraws", after != before)
+    check("first period label", dw.periodValueLabel.text().startswith("0:00"),
+          dw.periodValueLabel.text())
     return dw
 
 
@@ -119,6 +133,8 @@ def test_layer_io():
     check("load from layers", dw.load_from_layers())
     check("network size", dw.net.node_count == 3 and dw.net.link_count == 2,
           (dw.net.node_count, dw.net.link_count))
+    check("model validation shown",
+          "Model validation" in dw.validationText.toPlainText())
     check("run analysis", dw.run_analysis())
     check("write results", dw.write_results())
     heads = {f["id"]: f["head"] for f in nodes.getFeatures()}
@@ -126,6 +142,17 @@ def test_layer_io():
     check("reservoir head", abs(heads["R"] - 150.0) < 1e-9, heads["R"])
     flows = {f["id"]: f["flow"] for f in links.getFeatures()}
     check("flow written", all(v == v for v in flows.values()), flows)
+
+    # theming
+    check("theme results", dw.theme_results())
+    node_renderer = nodes.renderer()
+    link_renderer = links.renderer()
+    check("node graduated", node_renderer.type() == "graduatedSymbol",
+          node_renderer.type())
+    check("link graduated", link_renderer.type() == "graduatedSymbol",
+          link_renderer.type())
+    check("node classes", len(node_renderer.ranges()) > 0,
+          len(node_renderer.ranges()))
 
 
 def main():

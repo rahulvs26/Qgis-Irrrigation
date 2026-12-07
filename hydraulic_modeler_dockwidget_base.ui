@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>380</width>
-    <height>640</height>
+    <width>400</width>
+    <height>680</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -128,6 +128,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QPushButton" name="themeButton">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="text">
+         <string>Theme results</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QPushButton" name="clearButton">
         <property name="text">
          <string>Clear</string>
@@ -137,10 +147,86 @@
      </layout>
     </item>
     <item>
-     <widget class="QTextBrowser" name="resultsText">
-      <property name="readOnly">
-       <bool>true</bool>
+     <widget class="QWidget" name="periodWidget" native="true">
+      <layout class="QHBoxLayout" name="periodLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QLabel" name="periodLabel">
+         <property name="text">
+          <string>Period</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QSlider" name="periodSlider">
+         <property name="maximum">
+          <number>0</number>
+         </property>
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="periodValueLabel">
+         <property name="minimumSize">
+          <size>
+           <width>110</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="text">
+          <string>0:00 / 0:00</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QTabWidget" name="resultsTabs">
+      <property name="currentIndex">
+       <number>0</number>
       </property>
+      <widget class="QWidget" name="summaryTab">
+       <attribute name="title">
+        <string>Summary</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="summaryLayout">
+        <item>
+         <widget class="QTextBrowser" name="resultsText">
+          <property name="readOnly">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="validationTab">
+       <attribute name="title">
+        <string>Validation</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="validationLayout">
+        <item>
+         <widget class="QTextBrowser" name="validationText">
+          <property name="readOnly">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
      </widget>
     </item>
    </layout>
