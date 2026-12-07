@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>HydraulicModelerDockWidgetBase</class>
+ <widget class="QDockWidget" name="HydraulicModelerDockWidgetBase">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>380</width>
+    <height>640</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Hydraulic Modeler</string>
+  </property>
+  <widget class="QWidget" name="dockWidgetContents">
+   <layout class="QVBoxLayout" name="verticalLayout">
+    <item>
+     <widget class="QGroupBox" name="sourceGroup">
+      <property name="title">
+       <string>Model source</string>
+      </property>
+      <layout class="QGridLayout" name="sourceGrid">
+       <item row="0" column="0">
+        <widget class="QLabel" name="nodeLayerLabel">
+         <property name="text">
+          <string>Nodes layer</string>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QComboBox" name="nodeLayerCombo"/>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="linkLayerLabel">
+         <property name="text">
+          <string>Links layer</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QComboBox" name="linkLayerCombo"/>
+       </item>
+       <item row="2" column="0" colspan="2">
+        <layout class="QHBoxLayout" name="sourceButtons">
+         <item>
+          <widget class="QPushButton" name="loadLayersButton">
+           <property name="text">
+            <string>Load from layers</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="loadInpButton">
+           <property name="text">
+            <string>Open INP...</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QGroupBox" name="optionsGroup">
+      <property name="title">
+       <string>Analysis options</string>
+      </property>
+      <layout class="QGridLayout" name="optionsGrid">
+       <item row="0" column="0">
+        <widget class="QLabel" name="flowUnitsLabel">
+         <property name="text">
+          <string>Flow units</string>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QComboBox" name="flowUnitsCombo"/>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="headlossLabel">
+         <property name="text">
+          <string>Headloss</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QComboBox" name="headlossCombo"/>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="durationLabel">
+         <property name="text">
+          <string>Duration (h)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QDoubleSpinBox" name="durationSpin">
+         <property name="decimals">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <double>1000.000000000000000</double>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="actionButtons">
+      <item>
+       <widget class="QPushButton" name="runButton">
+        <property name="text">
+         <string>Run analysis</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="writeButton">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="text">
+         <string>Write results</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="clearButton">
+        <property name="text">
+         <string>Clear</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
+     <widget class="QTextBrowser" name="resultsText">
+      <property name="readOnly">
+       <bool>true</bool>
+      </property>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

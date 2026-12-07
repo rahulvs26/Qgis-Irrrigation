@@ -1,0 +1,28 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local scratch: binaries, probes and pip leftovers
+_probe/
+pip-*/
+.npmcache/
+
+# Build artefacts
+*.zip
+dist/
+build/
+
+# Compiled translations
+*.qm
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# QGIS artefacts created when running the app headless in this folder
+*_styles.db
+qgis.db

@@ -1,0 +1,29 @@
+[TITLE]
+Pattern and control test
+
+[JUNCTIONS]
+ J1   50    100   PAT
+ J2   40    50    PAT
+ J3   30    25
+
+[RESERVOIRS]
+ R1   120
+
+[PIPES]
+ P1   R1  J1  1000  8  130  0
+ P2   J1  J2  1200  6  130  0
+ P3   J2  J3  900   6  130  0
+
+[PATTERNS]
+ PAT  1.0  2.0  0.5
+
+[OPTIONS]
+ UNITS     GPM
+ HEADLOSS  H-W
+
+[TIMES]
+ DURATION           3:00
+ HYDRAULIC TIMESTEP 1:00
+ PATTERN TIMESTEP   1:00
+
+[END]

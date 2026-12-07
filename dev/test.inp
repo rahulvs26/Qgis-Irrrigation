@@ -1,0 +1,23 @@
+[TITLE]
+QGIS plugin smoke test
+
+[JUNCTIONS]
+ J1  100  0
+ J2  90   50
+
+[RESERVOIRS]
+ R1  120
+
+[PIPES]
+ P1  R1  J1  1000  300  100  0  Open
+ P2  J1  J2  800   200  100  0  Open
+
+[TIMES]
+ Duration 0
+ Hydraulic Timestep 1:00
+
+[OPTIONS]
+ Units GPM
+ Headloss H-W
+
+[END]

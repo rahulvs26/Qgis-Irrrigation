@@ -1,0 +1,44 @@
+[TITLE]
+Pump, valve and EPS test network
+
+[JUNCTIONS]
+ J1   50    0
+ J2   40    150
+ J3   30    200
+ J4   20    100
+
+[RESERVOIRS]
+ R1   10
+
+[TANKS]
+ T1   60   10   2   30   30   0
+
+[PIPES]
+ P1   R1  J1  2000  10  130  0.2
+ P2   J2  J3  1500   6  130  0
+ P3   J3  J4  1200   6  130  0
+
+[PUMPS]
+ PU1  J1  J2  HEAD C1  SPEED 1.0
+
+[CURVES]
+ C1   0    120
+ C1   500  100
+ C1   1000 60
+
+[VALVES]
+ V1   J3  T1  6  TCV  3.5  0
+
+[PATTERNS]
+ PAT  1.0  1.5  0.5  1.2
+
+[OPTIONS]
+ UNITS      GPM
+ HEADLOSS   H-W
+
+[TIMES]
+ DURATION           4:00
+ HYDRAULIC TIMESTEP 1:00
+ PATTERN TIMESTEP   1:00
+
+[END]

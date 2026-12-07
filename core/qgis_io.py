@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""Bridge between QGIS vector layers and the pure-Python EPANET engine.
+
+Two directions are supported:
+
+* ``ModelIO.from_layers(...)`` builds a :class:`core.Network` from a nodes
+  point layer and a links line layer.
+* ``ModelIO.write_results(...)`` copies computed results back onto those
+  layers as real attribute fields, so they can be styled and labelled.
+
+Field names are matched case-insensitively and tolerate common aliases, so
+layers digitised by hand work as well as layers produced by ``to_layers``.
+"""
+
+import math
+
+from qgis.core import (QgsField, QgsFeature, QgsGeometry, QgsPoint,
+                       QgsPointXY, QgsProject, QgsVectorLayer,
+                       QgsFeatureSink)
+from qgis.PyQt.QtCore import QVariant
+
+from .model import Network, Node, Link, Pattern, Curve, EpanetError
+from . import constants as C
+
+# Alias tables: canonical field -> accepted spellings.
+NODE_ALIASES = {
+    "id": ("id", "node_id", "nodeid", "name", "node", "label"),
+    "elevation": ("elevation", "elev", "elev_ft", "elevation_ft", "z"),
+    "demand": ("demand", "base_demand", "demand_gpm", "flow", "q"),
+    "pattern": ("pattern", "pattern_id", "pat"),
+    "type": ("type", "node_type", "kind"),
+    "emitter": ("emitter", "emitter_coeff", "emitter_coefficient"),
+}
+
+LINK_ALIASES = {
+    "id": ("id", "link_id", "linkid", "name", "link", "label"),
+    "from": ("from", "from_node", "start", "start_node", "us_node",
+             "node1", "n1", "source"),
+    "to": ("to", "to_node", "end", "end_node", "ds_node",
+           "node2", "n2", "target"),
+    "length": ("length", "len", "length_ft", "l"),
+    "diameter": ("diameter", "diam", "dia", "diameter_in", "d"),
+    "roughness": ("roughness", "c", "hw", "hazen", "coeff"),
+    "minorloss": ("minorloss", "minor_loss", "k", "loss_coeff"),
+    "type": ("type", "link_type", "kind"),
+    "status": ("status", "init_status", "initial_status"),
+    "setting": ("setting", "speed", "valve_setting"),
+}
+
+NODE_TYPE_WORDS = {
+    "junction": C.EN_JUNCTION,
+    "j": C.EN_JUNCTION,
+    "reservoir": C.EN_RESERVOIR,
+    "res": C.EN_RESERVOIR,
+    "tank": C.EN_TANK,
+    "t": C.EN_TANK,
+}
+
+LINK_TYPE_WORDS = {
+    "pipe": C.EN_PIPE,
+    "p": C.EN_PIPE,
+    "pump": C.EN_PUMP,
+    "pu": C.EN_PUMP,
+    "prv": C.EN_PRV,
+    "psv": C.EN_PSV,
+    "pbv": C.EN_PBV,
+    "fcv": C.EN_FCV,
+    "tcv": C.EN_TCV,
+    "gpv": C.EN_GPV,
+    "valve": C.EN_TCV,
+}
+
+
+def _norm(name):
+    return str(name).strip().lower().replace(" ", "_")
+
+
+def _field_map(layer, aliases):
+    """Map canonical field names to actual layer field names."""
+    available = {_norm(f.name()): f.name() for f in layer.fields()}
+    mapping = {}
+    for canon, names in aliases.items():
+        for alias in names:
+            key = _norm(alias)
+            if key in available:
+                mapping[canon] = available[key]
+                break
+    return mapping
+
+
+def _raw(feature, field_name):
+    if not field_name:
+        return None
+    value = feature[field_name]
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    return value
+
+
+def _as_float(value, default=None):
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+class ModelIO(object):
+    """Reads and writes hydraulic models through QGIS layers."""
+
+    def __init__(self, iface=None):
+        self.iface = iface
+
+    # ------------------------------------------------------------------
+    # layers -> network
+    # ------------------------------------------------------------------
+    def from_layers(self, node_layer, link_layer=None,
+                    flow_units=C.EN_GPM, headloss=C.EN_HW,
+                    duration=0, hyd_step=3600):
+        """Build a Network from a point layer and an optional line layer."""
+        net = Network()
+        net.options.flow_units = flow_units
+        net.options.headloss = headloss
+        net.times.duration = int(duration)
+        net.times.hyd_step = max(int(hyd_step), 1)
+        net.times.pattern_step = net.times.hyd_step
+        net.times.report_step = net.times.hyd_step
+        net.title = "Model built from QGIS layers"
+
+        self._read_nodes(net, node_layer)
+        if link_layer is not None:
+            self._read_links(net, link_layer)
+        if net.node_count == 0:
+            raise EpanetError(200, "The node layer contains no usable features.")
+        if net.link_count == 0:
+            raise EpanetError(200, "The link layer contains no usable features.")
+        return net
+
+    def _read_nodes(self, net, layer):
+        fields = _field_map(layer, NODE_ALIASES)
+        if "id" not in fields:
+            raise EpanetError(200, "The node layer needs an ID field.")
+        seen = {}
+        iterable = layer.getFeatures()
+        for feat in iterable:
+            nid = _raw(feat, fields.get("id"))
+            if nid is None:
+                continue
+            nid = str(nid).strip()
+            if nid in seen:
+                raise EpanetError(200, "Duplicate node ID '%s'." % nid)
+            word = _raw(feat, fields.get("type"))
+            ntype = C.EN_JUNCTION
+            if word is not None:
+                ntype = NODE_TYPE_WORDS.get(str(word).strip().lower(),
+                                            C.EN_JUNCTION)
+            node = Node(nid, ntype)
+            elev = _as_float(_raw(feat, fields.get("elevation")), 0.0)
+            demand = _as_float(_raw(feat, fields.get("demand")), 0.0)
+            pt = feat.geometry().asPoint() if feat.geometry() else None
+            if pt is not None and elev is None:
+                elev = pt.y()
+            node.elev = elev if elev is not None else 0.0
+            node.base_demand = demand if ntype == C.EN_JUNCTION else 0.0
+            pat = _raw(feat, fields.get("pattern"))
+            node.pattern = str(pat).strip() if pat else None
+            emitter = _as_float(_raw(feat, fields.get("emitter")), 0.0)
+            node.emitter = emitter if ntype == C.EN_JUNCTION else 0.0
+            if pt is not None:
+                node.x, node.y = pt.x(), pt.y()
+            if ntype == C.EN_TANK:
+                node.tank_minlevel = 0.0
+                node.tank_maxlevel = 20.0
+                node.tank_level = 10.0
+                node.tank_diam = 30.0
+                node.tank_area = math.pi * 15.0 * 15.0
+            net.add_node(node)
+            seen[nid] = node
+
+    def _read_links(self, net, layer):
+        fields = _field_map(layer, LINK_ALIASES)
+        for need in ("id", "from", "to"):
+            if need not in fields:
+                raise EpanetError(
+                    200, "The link layer needs an ID, FROM and TO field.")
+        seen = set()
+        for feat in layer.getFeatures():
+            lid = _raw(feat, fields.get("id"))
+            if lid is None:
+                continue
+            lid = str(lid).strip()
+            if lid in seen:
+                raise EpanetError(200, "Duplicate link ID '%s'." % lid)
+            a = _raw(feat, fields.get("from"))
+            b = _raw(feat, fields.get("to"))
+            if a is None or b is None:
+                continue
+            a, b = str(a).strip(), str(b).strip()
+            n1, n2 = net.get_node(a), net.get_node(b)
+            if n1 is None or n2 is None:
+                raise EpanetError(
+                    200, "Link '%s' references unknown node '%s'."
+                    % (lid, a if n1 is None else b))
+            word = _raw(feat, fields.get("type"))
+            ltype = C.EN_PIPE
+            if word is not None:
+                ltype = LINK_TYPE_WORDS.get(str(word).strip().lower(),
+                                            C.EN_PIPE)
+            link = Link(lid, ltype, n1.index, n2.index)
+            length = _as_float(_raw(feat, fields.get("length")), 0.0)
+            if feat.geometry() is not None and not length:
+                length = feat.geometry().length()
+            link.length = max(length or 0.0, 1.0)
+            link.diameter = _as_float(_raw(feat, fields.get("diameter")), 12.0)
+            link.roughness = _as_float(_raw(feat, fields.get("roughness")), 130.0)
+            link.minor_loss = _as_float(_raw(feat, fields.get("minorloss")), 0.0)
+            status = _raw(feat, fields.get("status"))
+            if status is not None:
+                closed = str(status).strip().lower() in ("closed", "0", "c", "off")
+                link.init_status = C.EN_CLOSED if closed else C.EN_OPEN
+            setting = _as_float(_raw(feat, fields.get("setting")), 1.0)
+            link.setting = setting
+            if ltype in (C.EN_PRV, C.EN_PSV, C.EN_TCV):
+                link.diameter = link.diameter or 12.0
+            if feat.geometry() is not None:
+                geom = feat.geometry()
+                parts = geom.asMultiPolyline() if geom.isMultipart() \
+                    else [geom.asPolyline()]
+                if parts:
+                    link.vertices = [QgsPointXY(p.x(), p.y())
+                                     for p in parts[0]]
+            net.add_link(link)
+            seen.add(lid)
+
+    # ------------------------------------------------------------------
+    # network -> layers
+    # ------------------------------------------------------------------
+    def write_results(self, net, node_layer, link_layer=None):
+        """Add result fields to the layers and fill them in."""
+        u_display = net.options.flow_units
+        from .units import Units
+        u = Units(u_display)
+
+        self._ensure_fields(
+            node_layer,
+            [("head", QVariant.Double, "Head"),
+             ("pressure", QVariant.Double, "Pressure"),
+             ("demand_res", QVariant.Double, "Demand"),
+             ("hgl", QVariant.Double, "HGL")])
+        node_fields = _field_map(node_layer, NODE_ALIASES)
+        id_field = node_fields.get("id")
+        values = {}
+        for n in net.nodes:
+            values[n.id] = {
+                "head": n.head * u.head,
+                "pressure": n.pressure_head * u.pressure,
+                "demand_res": n.demand * u.flow,
+                "hgl": n.head * u.head,
+            }
+        self._apply(node_layer, id_field, values)
+        node_layer.updateFields()
+
+        if link_layer is not None:
+            self._ensure_fields(
+                link_layer,
+                [("flow", QVariant.Double, "Flow"),
+                 ("velocity", QVariant.Double, "Velocity"),
+                 ("headloss_r", QVariant.Double, "Headloss"),
+                 ("gradient", QVariant.Double, "Gradient"),
+                 ("status_r", QVariant.Int, "Status")])
+            link_fields = _field_map(link_layer, LINK_ALIASES)
+            lid_field = link_fields.get("id")
+            lvalues = {}
+            for l in net.links:
+                length = max(l.length, 1e-9)
+                hl = abs(l.headloss)
+                lvalues[l.id] = {
+                    "flow": l.flow * u.flow,
+                    "velocity": self._velocity(l) * u.velocity,
+                    "headloss_r": hl * u.headloss,
+                    "gradient": (hl / length) if l.is_pipe else 0.0,
+                    "status_r": 1 if l.status == C.EN_OPEN else 0,
+                }
+            self._apply(link_layer, lid_field, lvalues)
+            link_layer.updateFields()
+        return True
+
+    @staticmethod
+    def _velocity(link):
+        if link.diameter <= 0.0:
+            return 0.0
+        area = math.pi * link.diameter * link.diameter / 4.0
+        return abs(link.flow) / area
+
+    @staticmethod
+    def _ensure_fields(layer, specs):
+        existing = {_norm(f.name()) for f in layer.fields()}
+        needed = [s for s in specs if _norm(s[0]) not in existing]
+        if not needed:
+            return
+        layer.dataProvider().addAttributes(
+            [QgsField(name, vtype) for name, vtype, _alias in needed])
+        layer.updateFields()
+
+    @staticmethod
+    def _apply(layer, id_field, values):
+        if not id_field:
+            return
+        layer.startEditing()
+        idx = {_norm(f.name()): i for i, f in enumerate(layer.fields())}
+        for feat in layer.getFeatures():
+            key = feat[id_field]
+            if key is None:
+                continue
+            row = values.get(str(key).strip())
+            if not row:
+                continue
+            for name, value in row.items():
+                pos = idx.get(_norm(name))
+                if pos is None:
+                    continue
+                layer.changeAttributeValue(feat.id(), pos, value)
+        layer.commitChanges()
