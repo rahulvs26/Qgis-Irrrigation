@@ -27,8 +27,8 @@ import os
 import traceback
 
 from qgis.PyQt import QtGui, QtWidgets, uic
-from qgis.PyQt.QtCore import pyqtSignal
-from qgis.core import QgsProject, QgsMapLayer, QgsVectorLayer
+from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.core import QgsApplication, QgsProject, QgsMapLayer, QgsVectorLayer
 
 from .core import constants as C
 from .core.inp import read_inp, write_inp
@@ -61,6 +61,18 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
 
     closingPlugin = pyqtSignal()
 
+    # Widget name -> QGIS theme icon. Icons follow the active QGIS theme.
+    BUTTON_ICONS = (
+        ("browseButton", "mActionFolder.svg"),
+        ("createProjectButton", "mActionFileNew.svg"),
+        ("loadLayersButton", "mActionAdd.svg"),
+        ("loadInpButton", "mActionFileOpen.svg"),
+        ("runButton", "mActionStart.svg"),
+        ("writeButton", "mActionSaveEdits.svg"),
+        ("themeButton", "mActionStyleManager.svg"),
+        ("clearButton", "mIconClearText.svg"),
+    )
+
     def __init__(self, iface=None, parent=None):
         """Constructor."""
         super(HydraulicModelerDockWidget, self).__init__(parent)
@@ -71,11 +83,24 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.project = None
         self.model_io = ModelIO(iface)
 
+        self._set_icons()
         self._populate_choices()
         self._connect_signals()
         self.refresh_layers()
         self._reset_periods()
         self._log("Ready. Choose layers or open an INP file.")
+
+    def _set_icons(self):
+        """Give every button a theme icon, keeping its text label."""
+        for widget_name, icon_name in self.BUTTON_ICONS:
+            widget = getattr(self, widget_name, None)
+            if widget is None:
+                continue
+            icon = QgsApplication.getThemeIcon(icon_name)
+            if icon is not None and not icon.isNull():
+                widget.setIcon(icon)
+        self.browseButton.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon)
 
     # ------------------------------------------------------------------
     # setup

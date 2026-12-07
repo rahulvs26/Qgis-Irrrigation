@@ -118,6 +118,11 @@ def test_dock_widget():
           dw.flowUnitsCombo.count())
     check("headloss choices", dw.headlossCombo.count() == 3,
           dw.headlossCombo.count())
+    for button in ("createProjectButton", "loadLayersButton", "loadInpButton",
+                   "runButton", "writeButton", "themeButton", "clearButton"):
+        widget = getattr(dw, button)
+        check("%s icon" % button, not widget.icon().isNull())
+        check("%s text" % button, bool(widget.text()))
 
     dw.net = read_inp(os.path.join(HERE, "net3.inp"))
     dw.durationSpin.setValue(dw.net.times.duration / 3600.0)
