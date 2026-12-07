@@ -73,6 +73,15 @@ networks:
 Tank volume integration, pattern handling, pump curves and the INP
 round-trip were verified separately.
 
+Two runnable check suites live in `dev/`:
+
+```bash
+python dev/selftest.py                 # engine checks, no QGIS needed
+python-qgis-ltr.bat dev/qgis_smoke.py   # dock widget and layer IO checks
+```
+
+Both print one line per check and exit non-zero on failure.
+
 ## Layout
 
 ```
@@ -90,7 +99,7 @@ hydraulic_modeler/
     solver.py      Global Gradient Algorithm solver (steady state + EPS)
     toolkit.py     EPANET Toolkit compatible facade
     qgis_io.py     QGIS layer <-> Network bridge
-  dev/             validation assets: independent oracle and reference INPs
+  dev/             validation: oracle, self-tests and reference INPs
   test/            Plugin Builder test scaffolding
 ```
 

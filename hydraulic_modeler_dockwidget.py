@@ -41,7 +41,9 @@ FORM_CLASS, _ = uic.loadUiType(
         os.path.dirname(__file__),
         'hydraulic_modeler_dockwidget_base.ui'),
     from_imports=True,
-    import_from='hydraulic_modeler')
+    # Use the real package name so the plugin also loads when its folder is
+    # not called ``hydraulic_modeler`` (e.g. straight from a git clone).
+    import_from=__package__ or 'hydraulic_modeler')
 
 
 class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):

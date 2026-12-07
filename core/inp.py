@@ -26,6 +26,13 @@ SECTIONS = {
 VERBATIM_SECTIONS = {"LABELS", "BACKDROP", "TAGS", "ENERGY", "REPORT",
                      "REACTIONS", "MIXING", "SOURCES", "RULES", "QUALITY"}
 
+# [OPTIONS] keys that EPANET writes as two words.
+TWO_WORD_OPTIONS = frozenset((
+    "DEMAND MODEL", "DEMAND MULTIPLIER", "SPECIFIC GRAVITY",
+    "EMITTER EXPONENT", "HEADLOSS FORMULA", "MINIMUM PRESSURE",
+    "REQUIRED PRESSURE",
+))
+
 
 def _strip_comment(line):
     """Remove a trailing ``;`` comment, honouring nothing else."""
@@ -52,6 +59,17 @@ def _is_number(tok):
         return True
     except (TypeError, ValueError):
         return False
+
+
+def _parse_multiplier(tok, default=1.0):
+    """Parse a demand multiplier.
+
+    ``[OPTIONS] DEMAND MULTIPLIER`` is numeric, but some files put a pattern
+    id there instead; in that case keep the default rather than failing.
+    """
+    if _is_number(tok):
+        return float(tok)
+    return default
 
 
 def _clock_to_seconds(tok):
@@ -162,10 +180,17 @@ class InpReader(object):
                 continue
             key = tok[0].upper()
             val = tok[1]
+            # EPANET writes some option names as two words; match those
+            # before falling back to the single-token key.
+            if len(tok) >= 3:
+                two = key + " " + tok[1].upper()
+                if two in TWO_WORD_OPTIONS:
+                    key = two
+                    val = tok[2]
             uval = val.upper()
             if key == "UNITS":
                 o.flow_units = C.FLOW_UNIT_BY_NAME.get(uval, C.EN_GPM)
-            elif key == "HEADLOSS":
+            elif key in ("HEADLOSS", "HEADLOSS FORMULA"):
                 o.headloss = {"H-W": C.EN_HW, "HW": C.EN_HW,
                               "D-W": C.EN_DW, "DW": C.EN_DW,
                               "C-M": C.EN_CM, "CM": C.EN_CM}.get(uval, C.EN_HW)
@@ -175,20 +200,22 @@ class InpReader(object):
                 o.accuracy = _as_float(val, 0.001)
             elif key == "TOLERANCE":
                 o.tolerance = _as_float(val, 0.01)
-            elif key == "EMITEXPON":
+            elif key in ("EMITEXPON", "EMITTER EXPONENT"):
                 o.emitter_expon = _as_float(val, 0.5)
-            elif key == "DEMANDMULT":
+            elif key in ("DEMANDMULT", "DEMAND MULTIPLIER"):
                 o.demand_multiplier = _parse_multiplier(val, 1.0)
             elif key == "DEMAND MODEL":
                 o.demand_model = uval
-            elif key == "MINPRESSURE":
+            elif key in ("MINPRESSURE", "MINIMUM PRESSURE"):
                 o.min_pressure = _as_float(val, 0.0)
-            elif key == "REQUIREDPRESSURE":
+            elif key in ("REQUIREDPRESSURE", "REQUIRED PRESSURE"):
                 o.req_pressure = _as_float(val, 0.0)
             elif key == "SPECIFIC GRAVITY":
                 o.specific_gravity = _as_float(val, 1.0)
             elif key == "VISCOSITY":
                 o.viscosity = _as_float(val, 1.0)
+            elif key == "PATTERN":
+                o.default_pattern = val
             elif key == "QUALITY":
                 if uval in ("NONE",):
                     o.quality_type = C.EN_NONE
@@ -199,9 +226,6 @@ class InpReader(object):
                 else:
                     o.quality_type = C.EN_CHEM
                     o.chem_name = val
-
-    def _read_pressure_option(self, key, val):
-        pass
 
     def _read_times(self, rows):
         t = self.net.times
@@ -594,6 +618,13 @@ class InpReader(object):
                 net.add_pattern(Pattern(pattern))
             if pattern:
                 node.pattern = pattern
+        # default demand pattern from [OPTIONS] PATTERN
+        if o.default_pattern:
+            if net.get_pattern(o.default_pattern) is None:
+                net.add_pattern(Pattern(o.default_pattern))
+            for n in net.nodes:
+                if n.is_junction and not n.pattern:
+                    n.pattern = o.default_pattern
         # curve axis units: X follows the usage, Y follows head/volume
         for link in net.links:
             cv = link.curve if isinstance(link.curve, Curve) else None
@@ -852,14 +883,15 @@ class InpWriter(object):
         L.append("[OPTIONS]")
         L.append(" UNITS               %s" % C.FLOW_UNIT_NAMES[o.flow_units])
         L.append(" HEADLOSS            %s" % C.HEADLOSS_FORMULAS[o.headloss])
-        if o.headloss == C.EN_DW:
-            L.append(" VISCOSITY           %.6f" % o.viscosity)
-            L.append(" SPECIFIC GRAVITY    %.4f" % o.specific_gravity)
+        L.append(" VISCOSITY           %.6f" % o.viscosity)
+        L.append(" SPECIFIC GRAVITY    %.4f" % o.specific_gravity)
         L.append(" TRIALS              %d" % o.trials)
         L.append(" ACCURACY            %.6f" % o.accuracy)
         L.append(" TOLERANCE           %.6f" % o.tolerance)
-        L.append(" EMITEXPON           %.4f" % o.emitter_expon)
+        L.append(" EMITTER EXPONENT    %.4f" % o.emitter_expon)
         L.append(" DEMAND MULTIPLIER   %.4f" % o.demand_multiplier)
+        if o.default_pattern:
+            L.append(" PATTERN             %s" % o.default_pattern)
         L.append("")
 
         L.append("[TIMES]")

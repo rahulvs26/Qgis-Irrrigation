@@ -1,0 +1,244 @@
+"""Self-contained checks for the hydraulic engine (no QGIS required).
+
+Run with any Python that has numpy::
+
+    python dev/selftest.py
+
+The script prints one line per check and exits non-zero if anything fails, so
+it can also be used from CI.
+"""
+
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+from core import read_inp, write_inp                    # noqa: E402
+from core import constants as C                        # noqa: E402
+from core.model import Network, Node, Link, Curve      # noqa: E402
+from core.solver import HydraulicSolver                 # noqa: E402
+from core.toolkit import EpanetToolkit                  # noqa: E402
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    if cond:
+        print("  ok    %s" % name)
+    else:
+        print("  FAIL  %s  %s" % (name, detail))
+        FAILS.append(name)
+
+
+def approx(a, b, tol=1.0e-6):
+    return abs(a - b) <= tol
+
+
+MINI_INP = """\
+[TITLE]
+mini network
+
+[JUNCTIONS]
+ J1  100  50
+ J2   90  25
+
+[RESERVOIRS]
+ R1  150
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  J1  J2   800  10  120  0  Open
+
+[PATTERNS]
+ PX  1.0 2.0 0.5
+
+[OPTIONS]
+ UNITS                GPM
+ HEADLOSS             H-W
+ DEMAND MULTIPLIER    1.5
+ EMITTER EXPONENT     0.6
+ SPECIFIC GRAVITY     0.98
+ PATTERN              PX
+ TRIALS               55
+ ACCURACY             0.0001
+
+[CONTROLS]
+ LINK P2 CLOSED IF NODE J2 BELOW 95
+
+[END]
+"""
+
+
+def _write_temp(text, name="_selftest.inp"):
+    path = os.path.join(HERE, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+def test_options():
+    print("[OPTIONS] parsing")
+    path = _write_temp(MINI_INP)
+    try:
+        net = read_inp(path)
+    finally:
+        os.remove(path)
+    o = net.options
+    check("flow units", o.flow_units == C.EN_GPM)
+    check("headloss formula", o.headloss == C.EN_HW)
+    check("DEMAND MULTIPLIER", approx(o.demand_multiplier, 1.5),
+          o.demand_multiplier)
+    check("EMITTER EXPONENT", approx(o.emitter_expon, 0.6), o.emitter_expon)
+    check("SPECIFIC GRAVITY", approx(o.specific_gravity, 0.98),
+          o.specific_gravity)
+    check("TRIALS", o.trials == 55, o.trials)
+    check("ACCURACY", approx(o.accuracy, 0.0001), o.accuracy)
+    check("default pattern", o.default_pattern == "PX", o.default_pattern)
+    check("default pattern applied",
+          all(n.pattern == "PX" for n in net.nodes if n.is_junction),
+          [n.pattern for n in net.nodes])
+    check("pattern factors", net.get_pattern("PX").factors == [1.0, 2.0, 0.5],
+          net.get_pattern("PX").factors)
+    check("control parsed", len(net.controls) == 1, len(net.controls))
+    check("control grade in feet",
+          approx(net.controls[0].grade, 95.0), net.controls[0].grade)
+
+
+def test_steady_state():
+    print("Steady-state solution (net2.inp)")
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    solver = HydraulicSolver(net)
+    solver.solve()
+    # reference values from the independent Newton oracle
+    check("J2 head", approx(net.get_node("J2").head, 126.80979, 1.0e-4),
+          net.get_node("J2").head)
+    check("P1 flow", approx(net.get_link("P1").flow, 0.78047, 1.0e-5),
+          net.get_link("P1").flow)
+    check("reservoir head", approx(net.get_node("R1").head, 140.0),
+          net.get_node("R1").head)
+    check("tank head", approx(net.get_node("T1").head, 125.0),
+          net.get_node("T1").head)
+    balance = {}
+    for link in net.links:
+        a, b = net.nodes[link.n1], net.nodes[link.n2]
+        if b.is_junction:
+            balance[b.id] = balance.get(b.id, 0.0) + link.flow
+        if a.is_junction:
+            balance[a.id] = balance.get(a.id, 0.0) - link.flow
+    worst = max(abs(balance[n.id] - n.demand)
+                for n in net.nodes if n.is_junction)
+    check("continuity at every junction", worst < 1.0e-8, worst)
+
+
+def test_extended_period():
+    print("Extended-period simulation (net3.inp)")
+    net = read_inp(os.path.join(HERE, "net3.inp"))
+    solver = HydraulicSolver(net)
+    periods = solver.run_extended()
+    check("periods recorded", len(periods) == net.times.periods,
+          (len(periods), net.times.periods))
+    check("period count", net.times.periods == 5, net.times.periods)
+    check("tank filled", net.get_node("T1").tank_level > 10.0,
+          net.get_node("T1").tank_level)
+    pump = net.get_link("PU1")
+    check("pump adds head", -pump.headloss > 0.0, pump.headloss)
+    check("pump flow positive", pump.flow > 0.0, pump.flow)
+
+
+def test_roundtrip():
+    print("INP write/read round trip")
+    path = _write_temp(MINI_INP, "_selftest_rt.inp")
+    out = os.path.join(HERE, "_selftest_out.inp")
+    try:
+        net = read_inp(path)
+        write_inp(net, out)
+        net2 = read_inp(out)
+        check("demand multiplier kept",
+              approx(net2.options.demand_multiplier, 1.5),
+              net2.options.demand_multiplier)
+        check("specific gravity kept",
+              approx(net2.options.specific_gravity, 0.98),
+              net2.options.specific_gravity)
+        check("control grade kept",
+              approx(net2.controls[0].grade, 95.0),
+              net2.controls[0].grade)
+        check("node count kept", net2.node_count == net.node_count)
+        check("link count kept", net2.link_count == net.link_count)
+    finally:
+        for p in (path, out):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def test_toolkit():
+    print("Toolkit facade")
+    tk = EpanetToolkit()
+    path = os.path.join(HERE, "net2.inp")
+    check("ENopen", tk.ENopen(path, "") == 0)
+    check("ENsolveH", tk.ENsolveH() == 0)
+    j2 = tk.ENgetnodeindex("J2")
+    check("ENgetnodevalue head",
+          approx(tk.ENgetnodevalue(j2, C.EN_HEAD), 126.80979, 1.0e-4),
+          tk.ENgetnodevalue(j2, C.EN_HEAD))
+    check("ENgetcount nodes", tk.ENgetcount(C.EN_NODECOUNT) == 7,
+          tk.ENgetcount(C.EN_NODECOUNT))
+    check("ENgetversion", tk.ENgetversion() == 20012, tk.ENgetversion())
+    check("ENgeterror", "Undefined" in tk.ENgeterror(203))
+    tk.ENclose()
+    check("closed", tk.ENclose() == 0)
+
+
+def test_tank_volume_curve():
+    print("Tank volume curve")
+    net = Network()
+    net.options.flow_units = C.EN_GPM
+    r = Node("R", C.EN_RESERVOIR)
+    r.elev = 110.0
+    net.add_node(r)
+    j = Node("J", C.EN_JUNCTION)
+    j.elev = 100.0
+    net.add_node(j)
+    t = Node("T", C.EN_TANK)
+    t.elev = 100.0
+    t.tank_level = 5.0
+    t.tank_minlevel, t.tank_maxlevel = 0.0, 10.0
+    cv = Curve("VC")
+    cv.points = [(0.0, 0.0), (5.0, 500.0), (10.0, 2000.0)]  # (level, volume)
+    t.tank_volcurve = cv
+    t.tank_minvol, t.tank_maxvol = 0.0, 2000.0
+    net.add_node(t)
+    p = Link("P", C.EN_PIPE, net.get_node("R").index, net.get_node("J").index)
+    p.length, p.diameter, p.roughness = 100.0, 12.0, 120.0
+    net.add_link(p)
+    p2 = Link("P2", C.EN_PIPE, net.get_node("J").index, net.get_node("T").index)
+    p2.length, p2.diameter, p2.roughness = 100.0, 12.0, 120.0
+    net.add_link(p2)
+    solver = HydraulicSolver(net)
+    check("area at 2.5 ft", approx(solver._tank_area(t, 2.5), 100.0, 1.0e-6),
+          solver._tank_area(t, 2.5))
+    check("area at 7.5 ft", approx(solver._tank_area(t, 7.5), 300.0, 1.0e-6),
+          solver._tank_area(t, 7.5))
+    check("volume at 7.5 ft", approx(solver._tank_volume(t, 7.5), 1250.0),
+          solver._tank_volume(t, 7.5))
+    check("level for 1250", approx(solver._tank_level(t, 1250.0), 7.5),
+          solver._tank_level(t, 1250.0))
+
+
+def main():
+    test_options()
+    test_steady_state()
+    test_extended_period()
+    test_roundtrip()
+    test_toolkit()
+    test_tank_volume_curve()
+    print()
+    if FAILS:
+        print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("All checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

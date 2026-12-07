@@ -254,6 +254,7 @@ class Options(object):
         self.emitter_expon = 0.5
         self.demand_multiplier = 1.0
         self.demand_model = "DDA"        # EPANET 2.0 = demand driven only
+        self.default_pattern = None     # [OPTIONS] PATTERN
         self.min_pressure = 0.0
         self.req_pressure = 0.0
         self.specific_gravity = 1.0

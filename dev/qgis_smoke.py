@@ -1,0 +1,146 @@
+"""QGIS smoke test for the plugin UI and layer IO.
+
+Needs a QGIS Python environment (``python-qgis-ltr.bat`` on Windows)::
+
+    python-qgis-ltr.bat dev/qgis_smoke.py
+
+It loads the plugin package under a fixed alias, so it works whatever the
+checkout folder is called, then drives the dock widget against in-memory
+layers. Prints one line per check and exits non-zero on failure.
+"""
+
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)          # plugin package directory
+sys.path.insert(0, os.path.dirname(ROOT))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    if cond:
+        print("  ok    %s" % name)
+    else:
+        print("  FAIL  %s  %s" % (name, detail))
+        FAILS.append(name)
+
+
+# Import the package under a stable name regardless of the folder name.
+import importlib.util                                        # noqa: E402
+_ALIAS = "hydraulic_modeler"
+_spec = importlib.util.spec_from_file_location(
+    _ALIAS, os.path.join(ROOT, "__init__.py"),
+    submodule_search_locations=[ROOT])
+_pkg = importlib.util.module_from_spec(_spec)
+sys.modules[_ALIAS] = _pkg
+_spec.loader.exec_module(_pkg)
+
+from qgis.core import (QgsApplication, QgsVectorLayer, QgsFeature,  # noqa: E402
+                       QgsGeometry, QgsPointXY, QgsProject)
+from qgis.PyQt import QtWidgets                            # noqa: E402
+
+app = QgsApplication([], True)
+app.initQgis()
+
+from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
+    HydraulicModelerDockWidget)
+from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
+
+
+def test_dock_widget():
+    print("Dock widget")
+    dw = HydraulicModelerDockWidget()
+    check("constructed", dw is not None)
+    for name in ("nodeLayerCombo", "linkLayerCombo", "flowUnitsCombo",
+                 "headlossCombo", "durationSpin", "runButton", "writeButton",
+                 "resultsText"):
+        check("has %s" % name, hasattr(dw, name))
+    check("flow unit choices", dw.flowUnitsCombo.count() == 10,
+          dw.flowUnitsCombo.count())
+    check("headloss choices", dw.headlossCombo.count() == 3,
+          dw.headlossCombo.count())
+
+    dw.net = read_inp(os.path.join(HERE, "net3.inp"))
+    dw.durationSpin.setValue(dw.net.times.duration / 3600.0)
+    check("run analysis", dw.run_analysis())
+    check("periods", dw.net.times.periods == 5, dw.net.times.periods)
+    check("report written", "<table" in dw.resultsText.toHtml())
+    return dw
+
+
+def _memory_layers():
+    nodes = QgsVectorLayer(
+        "Point?crs=EPSG:3857&field=id:string&field=type:string"
+        "&field=elev:double&field=demand:double", "nodes", "memory")
+    prov = nodes.dataProvider()
+    rows = [("A", "junction", 100.0, 50.0, 0, 0),
+            ("B", "junction", 80.0, 20.0, 100, 0),
+            ("R", "reservoir", 150.0, 0.0, -100, 0)]
+    for nid, ntype, elev, demand, x, y in rows:
+        f = QgsFeature()
+        f.setAttributes([nid, ntype, elev, demand])
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+        prov.addFeature(f)
+    nodes.updateExtents()
+
+    links = QgsVectorLayer(
+        "LineString?crs=EPSG:3857&field=id:string&field=from:string"
+        "&field=to:string&field=length:double&field=diameter:double"
+        "&field=roughness:double", "links", "memory")
+    lp = links.dataProvider()
+    for lid, a, b, length, dia, rough in [
+            ("L1", "R", "A", 500.0, 12.0, 120.0),
+            ("L2", "A", "B", 400.0, 10.0, 120.0)]:
+        f = QgsFeature()
+        f.setAttributes([lid, a, b, length, dia, rough])
+        f.setGeometry(QgsGeometry.fromPolylineXY(
+            [QgsPointXY(-100, 0), QgsPointXY(0, 0)]))
+        lp.addFeature(f)
+    links.updateExtents()
+    return nodes, links
+
+
+def test_layer_io():
+    print("Layer IO")
+    QgsProject.instance().removeAllMapLayers()
+    nodes, links = _memory_layers()
+    QgsProject.instance().addMapLayer(nodes)
+    QgsProject.instance().addMapLayer(links)
+
+    dw = HydraulicModelerDockWidget()
+    dw.refresh_layers()
+    check("node layer listed", dw.nodeLayerCombo.count() == 1,
+          dw.nodeLayerCombo.count())
+    check("link layer listed", dw.linkLayerCombo.count() == 1,
+          dw.linkLayerCombo.count())
+    check("load from layers", dw.load_from_layers())
+    check("network size", dw.net.node_count == 3 and dw.net.link_count == 2,
+          (dw.net.node_count, dw.net.link_count))
+    check("run analysis", dw.run_analysis())
+    check("write results", dw.write_results())
+    heads = {f["id"]: f["head"] for f in nodes.getFeatures()}
+    check("head written", all(v == v for v in heads.values()), heads)
+    check("reservoir head", abs(heads["R"] - 150.0) < 1e-9, heads["R"])
+    flows = {f["id"]: f["flow"] for f in links.getFeatures()}
+    check("flow written", all(v == v for v in flows.values()), flows)
+
+
+def main():
+    test_dock_widget()
+    test_layer_io()
+    app.exitQgis()
+    print()
+    if FAILS:
+        print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("All QGIS checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)
