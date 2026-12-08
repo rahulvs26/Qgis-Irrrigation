@@ -795,6 +795,7 @@ def test_layer_set():
         check("exported links", exported_net.link_count == len(pairs),
               exported_net.link_count)
     finally:
+        project = None
         QgsProject.instance().removeAllMapLayers()
         gc.collect()
         shutil.rmtree(base, ignore_errors=True)

@@ -118,6 +118,60 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 widget.setIcon(icon)
         self.browseButton.setToolButtonStyle(
             Qt.ToolButtonTextBesideIcon)
+        # the drawing buttons borrow QGIS's own icons so they always match
+        if self.iface is not None:
+            for widget_name, action_name in (
+                    ("toggleEditButton", "actionToggleEditing"),
+                    ("addFeatureButton", "actionAddFeature"),
+                    ("vertexToolButton", "actionVertexTool"),
+                    ("saveEditsButton", "actionSaveActiveLayerEdits")):
+                widget = getattr(self, widget_name, None)
+                action = getattr(self.iface, action_name, None)
+                if widget is not None and action is not None:
+                    widget.setIcon(action.icon())
+
+    # ------------------------------------------------------------------
+    # drawing (delegates to QGIS's native tools)
+    # ------------------------------------------------------------------
+    def _trigger(self, action_name):
+        if self.iface is None:
+            self._log("Drawing needs a running QGIS interface.", error=True)
+            return False
+        action = getattr(self.iface, action_name, None)
+        if action is None:
+            self._log("QGIS has no action called %s." % action_name,
+                      error=True)
+            return False
+        action.trigger()
+        return True
+
+    def toggle_editing(self):
+        layer = self.iface.activeLayer() if self.iface is not None else None
+        if layer is None:
+            self._log("Select a layer in the Layers panel first.", error=True)
+            return False
+        return self._trigger("actionToggleEditing")
+
+    def add_feature(self):
+        layer = self.iface.activeLayer() if self.iface is not None else None
+        if layer is None:
+            self._log("Select a layer in the Layers panel first.", error=True)
+            return False
+        if not layer.isEditable():
+            self._log("Start editing ('%s') before drawing." % layer.name(),
+                      error=True)
+            return False
+        return self._trigger("actionAddFeature")
+
+    def vertex_tool(self):
+        return self._trigger("actionVertexTool")
+
+    def save_edits(self):
+        layer = self.iface.activeLayer() if self.iface is not None else None
+        if layer is None or not layer.isEditable():
+            self._log("No layer is being edited.", error=True)
+            return False
+        return self._trigger("actionSaveActiveLayerEdits")
 
     # ------------------------------------------------------------------
     # setup
@@ -161,7 +215,11 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.runButton, self.run_analysis),
                 (self.writeButton, self.write_results),
                 (self.themeButton, self.theme_results),
-                (self.clearButton, self.clear_output)):
+                (self.clearButton, self.clear_output),
+                (self.toggleEditButton, self.toggle_editing),
+                (self.addFeatureButton, self.add_feature),
+                (self.vertexToolButton, self.vertex_tool),
+                (self.saveEditsButton, self.save_edits)):
             self._on(button, slot)
         self.recentCombo.activated.connect(self._open_recent)
         self.periodSlider.valueChanged.connect(self._on_period_changed)

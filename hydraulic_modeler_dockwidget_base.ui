@@ -236,6 +236,43 @@
      </widget>
     </item>
     <item>
+     <widget class="QGroupBox" name="drawingGroup">
+      <property name="title">
+       <string>Drawing</string>
+      </property>
+      <layout class="QHBoxLayout" name="drawingLayout">
+       <item>
+        <widget class="QPushButton" name="toggleEditButton">
+         <property name="text">
+          <string>Edit</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="addFeatureButton">
+         <property name="text">
+          <string>Add feature</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="vertexToolButton">
+         <property name="text">
+          <string>Vertices</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="saveEditsButton">
+         <property name="text">
+          <string>Save</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
      <widget class="QGroupBox" name="optionsGroup">
       <property name="title">
        <string>Analysis options</string>
