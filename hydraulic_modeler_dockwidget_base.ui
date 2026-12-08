@@ -118,6 +118,13 @@
        <item row="6" column="1" colspan="2">
         <widget class="QComboBox" name="recentCombo"/>
        </item>
+       <item row="7" column="0" colspan="3">
+        <widget class="QPushButton" name="patternCurveButton">
+         <property name="text">
+          <string>Patterns and curves...</string>
+         </property>
+        </widget>
+       </item>
       </layout>
      </widget>
     </item>

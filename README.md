@@ -72,7 +72,8 @@ used for sparse solving when it is available and is otherwise not needed.
 3. Digitise nodes and links in the new layers, or pull in an existing model
    with **Import INP** and write it back out with **Export INP...**.
 4. **Open project...** reopens a saved project (the last ones are listed in
-   the **Recent** combo) and **Backup** zips it.
+   the **Recent** combo) and **Backup** zips it. **Patterns and curves...**
+   edits the non-spatial model data stored with the project.
 
 You can also skip this and work on layers that already exist.
 

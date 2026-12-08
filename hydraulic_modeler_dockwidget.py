@@ -71,6 +71,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("backupButton", "mActionFileSaveAs.svg"),
         ("importInpButton", "mActionReload.svg"),
         ("exportInpButton", "mActionFileSave.svg"),
+        ("patternCurveButton", "mActionEditTable.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -137,6 +138,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.backupButton.clicked.connect(self.backup_project)
         self.importInpButton.clicked.connect(self.import_inp)
         self.exportInpButton.clicked.connect(self.export_inp)
+        self.patternCurveButton.clicked.connect(self.edit_patterns_curves)
         self.crsButton.clicked.connect(self.choose_crs)
         self.recentCombo.activated.connect(self._open_recent)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
@@ -414,6 +416,28 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self._log("Model exported to %s" % saved)
+        return True
+
+    def edit_patterns_curves(self):
+        """Open the pattern and curve editor for the current project."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        from .pattern_curve_dialog import PatternCurveDialog
+        dialog = PatternCurveDialog(self.project.patterns,
+                                    self.project.curves, self)
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return False
+        self.project.patterns = dialog.patterns
+        self.project.curves = dialog.curves
+        try:
+            self.project.save_settings()
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._log("Saved %d patterns and %d curves."
+                  % (len(self.project.patterns),
+                     len(self.project.curves)))
         return True
 
     def import_inp(self, path=None, confirm=True):

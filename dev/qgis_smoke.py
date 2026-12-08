@@ -373,11 +373,55 @@ def test_topology_from_geometry():
               exc)
 
 
+def test_pattern_curve_dialog():
+    print("Pattern and curve editor")
+    from hydraulic_modeler.pattern_curve_dialog import PatternCurveDialog
+    from hydraulic_modeler.core.model import Curve, Pattern
+
+    pattern = Pattern("PAT")
+    pattern.factors = [1.0, 2.0, 0.5]
+    curve = Curve("C1")
+    curve.points = [(0.0, 120.0), (500.0, 100.0)]
+
+    dialog = PatternCurveDialog([pattern], [curve])
+    check("patterns listed", dialog.patternList.count() == 1,
+          dialog.patternList.count())
+    check("curves listed", dialog.curveList.count() == 1,
+          dialog.curveList.count())
+    check("factor rows", dialog.patternTable.rowCount() == 3,
+          dialog.patternTable.rowCount())
+    check("point rows", dialog.curveTable.rowCount() == 2,
+          dialog.curveTable.rowCount())
+
+    dialog.patternTable.item(1, 1).setText("2.5")
+    dialog.curveTable.item(1, 1).setText("90")
+    dialog._add_factor()
+    dialog._add_point()
+    dialog.accept()
+    check("edited factor", dialog.patterns[0].factors[1] == 2.5,
+          dialog.patterns[0].factors)
+    check("added factor", len(dialog.patterns[0].factors) == 4,
+          dialog.patterns[0].factors)
+    check("edited point", dialog.curves[0].points[1][1] == 90.0,
+          dialog.curves[0].points)
+    check("added point", len(dialog.curves[0].points) == 3,
+          dialog.curves[0].points)
+    check("original untouched", pattern.factors == [1.0, 2.0, 0.5],
+          pattern.factors)
+
+    cancelled = PatternCurveDialog([pattern], [curve])
+    cancelled._new_pattern()
+    cancelled.reject()
+    check("new pattern in dialog", len(cancelled.patterns) == 2,
+          len(cancelled.patterns))
+
+
 def main():
     test_dock_widget()
     test_layer_io()
     test_topology_from_geometry()
     test_project_creation()
+    test_pattern_curve_dialog()
     app.exitQgis()
     print()
     if FAILS:
