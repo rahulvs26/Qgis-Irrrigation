@@ -16,6 +16,7 @@ from qgis.core import (QgsFeature, QgsField, QgsGeometry, QgsProject,
 from qgis.PyQt.QtCore import QVariant
 
 from . import constants as C
+from .model import Control, Curve, Pattern
 
 NODE_FIELDS = (
     ("id", QVariant.String),
@@ -50,6 +51,13 @@ FORMATS = {
 
 DEFAULT_FORMAT = "gpkg"
 SETTINGS_FILE = "project.json"
+
+# Analysis options that are stored with a project.
+COMPONENT_OPTIONS = (
+    "trials", "accuracy", "tolerance", "emitter_expon", "demand_multiplier",
+    "demand_model", "viscosity", "specific_gravity", "min_pressure",
+    "req_pressure", "quality_type", "default_pattern",
+)
 
 # Recently opened projects live in the user's settings, not in a project.
 RECENT_KEY = "recent_projects"
@@ -151,6 +159,11 @@ class HydraulicProject(object):
         self.headloss = headloss
         self.node_layer = None
         self.link_layer = None
+        # non-spatial model data, persisted in project.json
+        self.patterns = []
+        self.curves = []
+        self.controls = []
+        self.options = {}
         if self.data_format not in FORMATS:
             raise ProjectError("Unknown data format '%s'." % data_format)
         if not self.name:
@@ -239,6 +252,57 @@ class HydraulicProject(object):
         return node_layer, link_layer
 
     # ------------------------------------------------------------------
+    def model(self, duration=0, hyd_step=3600):
+        """Build a Network from the layers plus the stored components."""
+        from .qgis_io import ModelIO
+
+        if self.node_layer is None or self.link_layer is None:
+            raise ProjectError("The project layers are not loaded.")
+        net = ModelIO().from_layers(
+            self.node_layer, self.link_layer,
+            flow_units=(self.flow_units if self.flow_units is not None
+                        else C.EN_GPM),
+            headloss=(self.headloss if self.headloss is not None
+                      else C.EN_HW),
+            duration=duration, hyd_step=hyd_step)
+        self.apply_components(net)
+        return net
+
+    def apply_components(self, net):
+        """Copy the stored patterns, curves, controls and options into net."""
+        for node in net.nodes:
+            if node.pattern and net.get_pattern(node.pattern) is None:
+                net.add_pattern(Pattern(node.pattern))
+        for stored in self.patterns:
+            pattern = net.get_pattern(stored.id)
+            if pattern is None:
+                pattern = net.add_pattern(Pattern(stored.id))
+            pattern.factors = list(stored.factors)
+        for stored in self.curves:
+            curve = net.get_curve(stored.id)
+            if curve is None:
+                curve = net.add_curve(Curve(stored.id, ctype=stored.type))
+            curve.type = stored.type
+            curve.points = list(stored.points)
+        for control in self.controls:
+            net.controls.append(control)
+        for key, value in self.options.items():
+            if hasattr(net.options, key):
+                setattr(net.options, key, value)
+        return net
+
+    def store_components(self, net):
+        """Remember net's patterns, curves, controls and options."""
+        self.patterns = list(net.patterns)
+        self.curves = list(net.curves)
+        self.controls = list(net.controls)
+        self.options = {}
+        for key in COMPONENT_OPTIONS:
+            if hasattr(net.options, key):
+                self.options[key] = getattr(net.options, key)
+        return self
+
+    # ------------------------------------------------------------------
     def import_inp(self, inp_path, add_to_qgis=True):
         """Replace the project layers with the contents of an INP file.
 
@@ -253,6 +317,7 @@ class HydraulicProject(object):
         units = Units(net.options.flow_units)
         self.flow_units = net.options.flow_units
         self.headloss = net.options.headloss
+        self.store_components(net)
 
         if self.node_layer is None or self.link_layer is None:
             self.open(add_to_qgis=False)
@@ -316,13 +381,7 @@ class HydraulicProject(object):
         if self.node_layer is None or self.link_layer is None:
             raise ProjectError("The project layers are not loaded.")
         path = path or os.path.join(self.directory, self.name + ".inp")
-        net = ModelIO().from_layers(
-            self.node_layer, self.link_layer,
-            flow_units=(self.flow_units if self.flow_units is not None
-                        else C.EN_GPM),
-            headloss=(self.headloss if self.headloss is not None
-                      else C.EN_HW),
-            duration=duration, hyd_step=hyd_step)
+        net = self.model(duration=duration, hyd_step=hyd_step)
         write_inp(net, path)
         return path
 
@@ -373,13 +432,27 @@ class HydraulicProject(object):
 
     # ------------------------------------------------------------------
     def settings(self):
-        return {
+        data = {
             "name": self.name,
             "format": self.data_format,
             "crs": self.crs,
             "flow_units": self.flow_units,
             "headloss": self.headloss,
         }
+        if self.patterns:
+            data["patterns"] = [
+                {"id": p.id, "factors": [float(v) for v in p.factors]}
+                for p in self.patterns]
+        if self.curves:
+            data["curves"] = [
+                {"id": cv.id, "type": int(cv.type),
+                 "points": [[float(x), float(y)] for x, y in cv.points]}
+                for cv in self.curves]
+        if self.controls:
+            data["controls"] = [_control_to_dict(c) for c in self.controls]
+        if self.options:
+            data["options"] = dict(self.options)
+        return data
 
     def save_settings(self):
         with open(self.settings_path(), "w", encoding="utf-8") as fh:
@@ -400,6 +473,19 @@ class HydraulicProject(object):
                       data.get("format", DEFAULT_FORMAT),
                       data.get("crs", "EPSG:32644"),
                       data.get("flow_units"), data.get("headloss"))
+        for entry in data.get("patterns", []):
+            pattern = Pattern(entry["id"])
+            pattern.factors = [float(v) for v in entry.get("factors", [])]
+            project.patterns.append(pattern)
+        for entry in data.get("curves", []):
+            curve = Curve(entry["id"], ctype=entry.get("type",
+                                                      C.EN_POWER_FUNC))
+            curve.points = [(float(x), float(y))
+                            for x, y in entry.get("points", [])]
+            project.curves.append(curve)
+        for entry in data.get("controls", []):
+            project.controls.append(_control_from_dict(entry))
+        project.options = dict(data.get("options", {}))
         return project
 
     def __repr__(self):
@@ -451,6 +537,29 @@ def _node_type_name(node):
     if node.is_tank:
         return "tank"
     return "junction"
+
+
+def _control_to_dict(control):
+    """Plain data for a Control, so it can be stored as JSON."""
+    return {
+        "link": getattr(control.link, "id", control.link),
+        "node": getattr(control.node, "id", control.node),
+        "setting": float(control.setting),
+        "grade": float(control.grade),
+        "type": int(control.ctype),
+        "time": int(control.time),
+    }
+
+
+def _control_from_dict(data):
+    control = Control()
+    control.link = data.get("link")
+    control.node = data.get("node")
+    control.setting = float(data.get("setting", 0.0))
+    control.grade = float(data.get("grade", 0.0))
+    control.ctype = int(data.get("type", C.EN_LOWLEVEL))
+    control.time = int(data.get("time", 0))
+    return control
 
 
 def _make_feature(layer, values, geometry=None):

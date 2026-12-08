@@ -108,7 +108,7 @@ def test_project_creation():
         dw.projectNameEdit.setText("widget_demo")
         dw.formatCombo.setCurrentIndex(dw.formatCombo.findData("gpkg"))
         dw.crsEdit.setText("EPSG:32644")
-        check("dock creates project", dw.create_project())
+        check("dock creates project", dw.create_project(confirm=False))
         check("crs used", dw.project.crs == "EPSG:32644", dw.project.crs)
         check("recent combo filled", dw.recentCombo.count() >= 1,
               dw.recentCombo.count())
@@ -170,6 +170,23 @@ def test_project_creation():
               abs(exported_net.get_node("J2").base_demand
                   * FLOW_FACTORS[C.EN_GPM] - 80.0) < 1e-6,
               exported_net.get_node("J2").base_demand)
+
+        # patterns and options must survive the project round trip
+        check("project stored patterns", len(dw.project.patterns) >= 1,
+              dw.project.patterns)
+        check("project stored options",
+              "trials" in dw.project.options, dw.project.options)
+        reloaded = HydraulicProject.load(dw.project.directory)
+        pat = reloaded.patterns[0] if reloaded.patterns else None
+        check("reloaded patterns", pat is not None and len(pat.factors) == 4,
+              pat.factors if pat else None)
+        check("reloaded options", "trials" in reloaded.options,
+              reloaded.options)
+        exported_pattern = exported_net.get_pattern("PAT")
+        check("exported pattern factors",
+              exported_pattern is not None
+              and exported_pattern.factors == [1.0, 1.2, 0.8, 1.5],
+              exported_pattern.factors if exported_pattern else None)
     finally:
         # release OGR file handles before deleting the temporary files
         node_layer = link_layer = project = dw = None      # noqa: F841

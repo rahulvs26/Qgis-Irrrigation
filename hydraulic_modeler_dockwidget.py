@@ -38,7 +38,8 @@ from .core.solver import HydraulicSolver
 from .core.units import Units, FLOW_FACTORS
 from .core import validate as VAL
 from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
-                           ProjectError, recent_projects, remember_project)
+                           SETTINGS_FILE, ProjectError, recent_projects,
+                           remember_project)
 from .core.qgis_io import ModelIO
 from .core.theming import theme_results as apply_theme
 
@@ -233,7 +234,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         if directory:
             self.open_project(directory=directory)
 
-    def create_project(self):
+    def create_project(self, confirm=True):
         directory = self.directoryEdit.text().strip()
         name = self.projectNameEdit.text().strip()
         if not directory:
@@ -242,6 +243,24 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         if not name:
             self._log("Enter a project name first.", error=True)
             return False
+        if confirm and os.path.exists(os.path.join(directory,
+                                                   SETTINGS_FILE)):
+            try:
+                existing = HydraulicProject.load(directory)
+                text = ("The directory already holds project '%s' (%s).\n"
+                        "Overwrite its layers?"
+                        % (existing.name,
+                           FORMATS.get(existing.data_format, {}).get(
+                               "label", existing.data_format)))
+            except ProjectError:
+                text = ("The directory already holds project data.\n"
+                        "Overwrite it?")
+            answer = QtWidgets.QMessageBox.question(
+                self, "Create project", text,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return False
         data_format = self.formatCombo.currentData()
         crs = (self.crsEdit.text().strip()
                or QgsProject.instance().crs().authid() or "EPSG:32644")
@@ -456,6 +475,9 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 flow_units=self.flowUnitsCombo.currentData(),
                 headloss=self.headlossCombo.currentData(),
                 duration=duration)
+            # patterns, curves, controls and options saved with the project
+            if self.project is not None:
+                self.project.apply_components(self.net)
         except Exception as exc:
             self._report_exception(exc)
             return False
