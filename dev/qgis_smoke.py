@@ -840,6 +840,97 @@ def test_layer_set():
             os.environ[SETTINGS_ENV] = previous_settings
 
 
+IMPORT_INP = """\
+[JUNCTIONS]
+ J1  100  50
+ J2   90  25
+
+[RESERVOIRS]
+ R1  150
+
+[TANKS]
+ T1  120  10  0  20  15  0
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  J1  J2   800  10  120  0  Open
+ P3  J2  T1   500  10  120  0  Open
+
+[PUMPS]
+ PU1  R1  J1  HEAD C1
+
+[VALVES]
+ V1  J2  T1  8  PRV  40
+
+[CURVES]
+ C1  100  150
+
+[PATTERNS]
+ PX  1.0 2.0 0.5
+
+[OPTIONS]
+ UNITS                GPM
+ HEADLOSS             H-W
+
+[TIMES]
+ DURATION             0:00
+"""
+
+
+def test_import_into_layer_set():
+    print("INP import into layer set")
+    base = os.path.join(HERE, "_tmp_import_set")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base)
+    inp_path = os.path.join(base, "source.inp")
+    with open(inp_path, "w", encoding="utf-8") as fh:
+        fh.write(IMPORT_INP)
+    previous_settings = os.environ.get(SETTINGS_ENV)
+    os.environ[SETTINGS_ENV] = os.path.join(base, "state.json")
+    try:
+        project = HydraulicProject(os.path.join(base, "proj"), "imp", "gpkg",
+                                   crs="EPSG:32644", flow_units=C.EN_GPM,
+                                   headloss=C.EN_HW,
+                                   layer_mode=LAYER_MODE_SET)
+        project.create(add_to_qgis=False)
+        nodes, links = project.import_inp(inp_path, add_to_qgis=False)
+        check("import counts", (nodes, links) == (4, 5), (nodes, links))
+        counts = {role: project.layers[role].featureCount()
+                  for role in project.layers}
+        check("one feature per element type",
+              counts == {"junctions": 2, "reservoirs": 1, "tanks": 1,
+                         "pipes": 3, "pumps": 1, "valves": 1}, counts)
+
+        net = project.model(duration=0)
+        check("model rebuilt", net.node_count == 4 and net.link_count == 5,
+              (net.node_count, net.link_count))
+        check("tank diameter kept",
+              abs(net.get_node("T1").tank_diam - 15.0) < 1e-9,
+              net.get_node("T1").tank_diam)
+        check("pump curve kept",
+              getattr(net.get_link("PU1").curve, "id", None) == "C1",
+              net.get_link("PU1").curve)
+        check("curve stored", len(net.curves) == 1, len(net.curves))
+        check("pattern stored", net.get_pattern("PX") is not None)
+        check("valve type kept",
+              net.get_link("V1").type == C.EN_PRV, net.get_link("V1").type)
+        HydraulicSolver(net).solve()
+        check("imported model solves",
+              all(n.head == n.head for n in net.nodes))
+        check("units follow the file", project.flow_units == C.EN_GPM,
+              project.flow_units)
+    finally:
+        project = None
+        QgsProject.instance().removeAllMapLayers()
+        gc.collect()
+        shutil.rmtree(base, ignore_errors=True)
+        if previous_settings is None:
+            os.environ.pop(SETTINGS_ENV, None)
+        else:
+            os.environ[SETTINGS_ENV] = previous_settings
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -852,6 +943,7 @@ def main():
     test_demand_dialog()
     test_scenarios()
     test_layer_set()
+    test_import_into_layer_set()
     app.exitQgis()
     print()
     if FAILS:

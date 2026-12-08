@@ -355,6 +355,16 @@ class HydraulicProject(object):
                 curve = net.add_curve(Curve(stored.id, ctype=stored.type))
             curve.type = stored.type
             curve.points = list(stored.points)
+        # layer readers keep a pump's curve as its name; the solver needs
+        # the Curve object
+        for link in net.links:
+            if isinstance(link.curve, str):
+                curve = net.get_curve(link.curve)
+                if curve is None:
+                    raise ProjectError(
+                        "Pump '%s' uses curve '%s', which is not defined."
+                        % (link.id, link.curve))
+                link.curve = curve
         for control in self.controls:
             net.controls.append(control)
         net.rules = [Rule(r.id, r.lines) for r in self.rules]
@@ -386,16 +396,13 @@ class HydraulicProject(object):
         from .inp import read_inp
         from .units import Units
 
-        if self.layer_mode == LAYER_MODE_SET:
-            raise ProjectError(
-                "Importing an INP into a one-layer-per-element project is "
-                "not supported yet; use a compact project (one nodes layer "
-                "and one links layer) to import one.")
         net = read_inp(inp_path)
         units = Units(net.options.flow_units)
         self.flow_units = net.options.flow_units
         self.headloss = net.options.headloss
         self.store_components(net)
+        if self.layer_mode == LAYER_MODE_SET:
+            return self._import_into_layer_set(net, units, add_to_qgis)
 
         if self.node_layer is None or self.link_layer is None:
             self.open(add_to_qgis=False)
@@ -450,6 +457,99 @@ class HydraulicProject(object):
                 if QgsProject.instance().mapLayer(layer.id()) is None:
                     QgsProject.instance().addMapLayer(layer)
         return len(node_features), len(link_features)
+
+    def _import_into_layer_set(self, net, units, add_to_qgis=True):
+        """Write a parsed network into the one-layer-per-type layers."""
+        if not self.layers:
+            self.open_layer_set(add_to_qgis=False)
+        rows = {role: [] for role, _geometry, _fields in LAYER_SET}
+
+        for node in net.nodes:
+            geometry = None
+            if node.x or node.y:
+                geometry = QgsGeometry.fromWkt(
+                    "POINT(%r %r)" % (node.x, node.y))
+            if node.is_reservoir:
+                role = "reservoirs"
+                values = {
+                    "id": node.id,
+                    "elevation": node.elev * units.elev,
+                    "pattern": node.pattern or "",
+                }
+            elif node.is_tank:
+                role = "tanks"
+                values = {
+                    "id": node.id,
+                    "elevation": node.elev * units.elev,
+                    "init_level": node.tank_level * units.head,
+                    "min_level": node.tank_minlevel * units.head,
+                    "max_level": node.tank_maxlevel * units.head,
+                    "diameter": node.tank_diam * units.diam,
+                    "min_volume": node.tank_minvol * units.volume,
+                    "pattern": node.pattern or "",
+                }
+            else:
+                role = "junctions"
+                values = {
+                    "id": node.id,
+                    "elevation": node.elev * units.elev,
+                    "demand": node.base_demand * units.flow,
+                    "pattern": node.pattern or "",
+                    "emitter": node.emitter,
+                }
+            rows[role].append(
+                _make_feature(self.layers[role], values, geometry))
+
+        for link in net.links:
+            start = net.nodes[link.n1]
+            end = net.nodes[link.n2]
+            geometry = None
+            if (start.x or start.y) and (end.x or end.y):
+                geometry = QgsGeometry.fromWkt(
+                    "LINESTRING(%r %r, %r %r)"
+                    % (start.x, start.y, end.x, end.y))
+            common = {
+                "id": link.id,
+                "from_node": start.id,
+                "to_node": end.id,
+                "status": "Closed" if link.init_status == C.EN_CLOSED
+                else "Open",
+            }
+            if link.is_pump:
+                role = "pumps"
+                curve_id = getattr(link.curve, "id", link.curve)
+                values = dict(common, curve=curve_id or "",
+                              speed=link.setting)
+            elif link.type in (C.EN_PRV, C.EN_PSV, C.EN_PBV, C.EN_FCV,
+                               C.EN_TCV, C.EN_GPV):
+                role = "valves"
+                values = dict(common,
+                              type=C.LINK_TYPE_NAMES[link.type],
+                              diameter=link.diameter * units.diam,
+                              setting=link.setting,
+                              minorloss=link.minor_loss)
+            else:
+                role = "pipes"
+                values = dict(common,
+                              length=link.length * units.length,
+                              diameter=link.diameter * units.diam,
+                              roughness=link.roughness,
+                              minorloss=link.minor_loss)
+            rows[role].append(
+                _make_feature(self.layers[role], values, geometry))
+
+        counts = {}
+        for role, features in rows.items():
+            _replace_features(self.layers[role], features)
+            counts[role] = len(features)
+        self.save_settings()
+        if add_to_qgis:
+            for layer in self.layers.values():
+                if QgsProject.instance().mapLayer(layer.id()) is None:
+                    QgsProject.instance().addMapLayer(layer)
+        nodes = sum(counts[r] for r in NODE_ROLES)
+        links = sum(counts[r] for r in LINK_ROLES)
+        return nodes, links
 
     def export_inp(self, path=None, duration=0, hyd_step=3600):
         """Write the project layers to an EPANET INP file."""
