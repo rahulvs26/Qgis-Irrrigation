@@ -49,6 +49,88 @@ FORMATS = {
 DEFAULT_FORMAT = "gpkg"
 SETTINGS_FILE = "project.json"
 
+# Recently opened projects live in the user's settings, not in a project.
+RECENT_KEY = "recent_projects"
+MAX_RECENT = 12
+# Environment variable that redirects the settings file (used by the tests).
+SETTINGS_ENV = "HYDRAULIC_MODELER_SETTINGS"
+
+
+def settings_path():
+    """Where the user's plugin state is stored."""
+    override = os.environ.get(SETTINGS_ENV)
+    if override:
+        return override
+    try:
+        from qgis.core import QgsApplication
+        base = QgsApplication.qgisSettingsDirPath()
+    except Exception:
+        base = os.path.join(os.path.expanduser("~"), ".qgis")
+    return os.path.join(base, "hydraulic_modeler", "state.json")
+
+
+def _read_state():
+    try:
+        with open(settings_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_state(state):
+    path = settings_path()
+    try:
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=2)
+    except OSError:
+        return False
+    return True
+
+
+def recent_projects():
+    """Directories of recently opened projects, most recent first."""
+    entries = _read_state().get(RECENT_KEY, [])
+    if isinstance(entries, str):
+        entries = [entries]
+    seen = []
+    for directory in (entries or []):
+        directory = str(directory)
+        if not os.path.isdir(directory):
+            continue
+        if any(os.path.normcase(d) == os.path.normcase(directory)
+               for d in seen):
+            continue
+        seen.append(directory)
+    return seen
+
+
+def remember_project(directory):
+    """Put ``directory`` at the top of the recent projects list."""
+    directory = os.path.abspath(directory)
+    entries = [d for d in recent_projects()
+               if os.path.normcase(d) != os.path.normcase(directory)]
+    entries.insert(0, directory)
+    entries = entries[:MAX_RECENT]
+    state = _read_state()
+    state[RECENT_KEY] = entries
+    _write_state(state)
+    return entries
+
+
+def forget_project(directory):
+    """Remove a directory from the recent projects list."""
+    directory = os.path.abspath(directory)
+    entries = [d for d in recent_projects()
+               if os.path.normcase(d) != os.path.normcase(directory)]
+    state = _read_state()
+    state[RECENT_KEY] = entries
+    _write_state(state)
+    return entries
+
 
 class ProjectError(Exception):
     """Raised when a project cannot be created."""

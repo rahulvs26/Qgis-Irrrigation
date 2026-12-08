@@ -50,7 +50,8 @@ app.initQgis()
 from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
     HydraulicModelerDockWidget)
 from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
-from hydraulic_modeler.core.project import HydraulicProject        # noqa: E402
+from hydraulic_modeler.core.project import (HydraulicProject,       # noqa: E402
+                                            recent_projects, SETTINGS_ENV)
 
 
 def test_project_creation():
@@ -58,6 +59,10 @@ def test_project_creation():
     base = os.path.join(HERE, "_tmp_projects")
     if os.path.isdir(base):
         shutil.rmtree(base)
+    os.makedirs(base, exist_ok=True)
+    # keep the plugin's state file inside the throw-away directory
+    previous_settings = os.environ.get(SETTINGS_ENV)
+    os.environ[SETTINGS_ENV] = os.path.join(base, "state.json")
     try:
         for fmt in ("gpkg", "shp", "geojson"):
             directory = os.path.join(base, fmt)
@@ -100,7 +105,14 @@ def test_project_creation():
         dw.directoryEdit.setText(os.path.join(base, "widget"))
         dw.projectNameEdit.setText("widget_demo")
         dw.formatCombo.setCurrentIndex(dw.formatCombo.findData("gpkg"))
+        dw.crsEdit.setText("EPSG:32644")
         check("dock creates project", dw.create_project())
+        check("crs used", dw.project.crs == "EPSG:32644", dw.project.crs)
+        check("recent combo filled", dw.recentCombo.count() >= 1,
+              dw.recentCombo.count())
+        check("recent remembers project",
+              any(os.path.normcase(p) == os.path.normcase(dw.project.directory)
+                  for p in recent_projects()), recent_projects())
         # QgsProject.write() goes through QSaveFile (temp file + rename),
         # which this sandbox can block; the live application writes it fine.
         print("  note  QGIS project file written: %s"
@@ -130,6 +142,10 @@ def test_project_creation():
         stub = os.path.join(ROOT, "widget_demo.qgs")
         if os.path.exists(stub):
             os.remove(stub)
+        if previous_settings is None:
+            os.environ.pop(SETTINGS_ENV, None)
+        else:
+            os.environ[SETTINGS_ENV] = previous_settings
 
 
 def test_dock_widget():

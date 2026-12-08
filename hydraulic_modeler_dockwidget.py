@@ -29,6 +29,7 @@ import traceback
 from qgis.PyQt import QtGui, QtWidgets, uic
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.core import QgsApplication, QgsProject, QgsMapLayer, QgsVectorLayer
+from qgis.gui import QgsProjectionSelectionDialog
 
 from .core import constants as C
 from .core.inp import read_inp, write_inp
@@ -37,7 +38,7 @@ from .core.solver import HydraulicSolver
 from .core.units import Units, FLOW_FACTORS
 from .core import validate as VAL
 from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
-                           ProjectError)
+                           ProjectError, recent_projects, remember_project)
 from .core.qgis_io import ModelIO
 from .core.theming import theme_results as apply_theme
 
@@ -89,6 +90,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self._populate_choices()
         self._connect_signals()
         self.refresh_layers()
+        self.refresh_recent()
+        self.crsEdit.setText(QgsProject.instance().crs().authid())
         self._reset_periods()
         self._log("Ready. Choose layers or open an INP file.")
 
@@ -129,6 +132,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.createProjectButton.clicked.connect(self.create_project)
         self.openProjectButton.clicked.connect(self.open_project)
         self.backupButton.clicked.connect(self.backup_project)
+        self.crsButton.clicked.connect(self.choose_crs)
+        self.recentCombo.activated.connect(self._open_recent)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
         self.loadInpButton.clicked.connect(self.open_inp_file)
         self.runButton.clicked.connect(self.run_analysis)
@@ -198,6 +203,32 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self.directoryEdit.setText(directory)
         return directory
 
+    def choose_crs(self):
+        """Pick the coordinate reference system used for new projects."""
+        dialog = QgsProjectionSelectionDialog(self)
+        current = self.crsEdit.text().strip()
+        if current:
+            from qgis.core import QgsCoordinateReferenceSystem
+            dialog.setCrs(QgsCoordinateReferenceSystem(current))
+        if dialog.exec_():
+            self.crsEdit.setText(dialog.crs().authid())
+            return True
+        return False
+
+    def refresh_recent(self):
+        self.recentCombo.blockSignals(True)
+        self.recentCombo.clear()
+        for directory in recent_projects():
+            name = os.path.basename(os.path.normpath(directory)) or directory
+            self.recentCombo.addItem("%s  (%s)" % (name, directory), directory)
+        self.recentCombo.setEnabled(self.recentCombo.count() > 0)
+        self.recentCombo.blockSignals(False)
+
+    def _open_recent(self, index):
+        directory = self.recentCombo.itemData(index)
+        if directory:
+            self.open_project(directory=directory)
+
     def create_project(self):
         directory = self.directoryEdit.text().strip()
         name = self.projectNameEdit.text().strip()
@@ -208,7 +239,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._log("Enter a project name first.", error=True)
             return False
         data_format = self.formatCombo.currentData()
-        crs = QgsProject.instance().crs().authid() or "EPSG:32644"
+        crs = (self.crsEdit.text().strip()
+               or QgsProject.instance().crs().authid() or "EPSG:32644")
         try:
             project = HydraulicProject(
                 directory, name, data_format, crs=crs,
@@ -301,6 +333,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.project = project
         self.directoryEdit.setText(project.directory)
         self.projectNameEdit.setText(project.name)
+        if project.crs:
+            self.crsEdit.setText(project.crs)
         self.formatCombo.setCurrentIndex(
             max(self.formatCombo.findData(project.data_format), 0))
         if project.flow_units is not None:
@@ -314,6 +348,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.writeButton.setEnabled(False)
         self.themeButton.setEnabled(False)
         self._reset_periods()
+        remember_project(project.directory)
+        self.refresh_recent()
 
     def backup_project(self):
         if self.project is None:
