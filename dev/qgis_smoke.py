@@ -187,6 +187,31 @@ def test_project_creation():
               exported_pattern is not None
               and exported_pattern.factors == [1.0, 1.2, 0.8, 1.5],
               exported_pattern.factors if exported_pattern else None)
+
+        # clicking a button must reach its slot: Qt passes clicked(bool) as
+        # the first argument, which used to be swallowed as a path
+        real_dialog = QtWidgets.QFileDialog
+        clicked_export = os.path.join(base, "click_export.inp")
+        try:
+            class _FakeDialog(object):
+                @staticmethod
+                def getSaveFileName(*args, **kwargs):
+                    return clicked_export, ""
+
+                @staticmethod
+                def getOpenFileName(*args, **kwargs):
+                    return os.path.join(HERE, "net2.inp"), ""
+
+                @staticmethod
+                def getExistingDirectory(*args, **kwargs):
+                    return base
+
+            QtWidgets.QFileDialog = _FakeDialog
+            dw.exportInpButton.click()
+            check("export button click", os.path.exists(clicked_export),
+                  dw.resultsText.toPlainText()[-300:])
+        finally:
+            QtWidgets.QFileDialog = real_dialog
     finally:
         # release OGR file handles before deleting the temporary files
         node_layer = link_layer = project = dw = None      # noqa: F841
@@ -314,6 +339,17 @@ def test_layer_io():
     check("node classes", len(node_renderer.ranges()) > 0,
           len(node_renderer.ranges()))
 
+    # clicking a button must reach the slot without a stray clicked(bool)
+    dw.clearButton.click()
+    check("clear button works", dw.resultsText.toPlainText() == "",
+          dw.resultsText.toPlainText()[:60])
+    dw.resultsText.append("x")
+    dw.themeButton.click()
+    check("theme button works",
+          links.renderer().type() == "graduatedSymbol",
+          links.renderer().type())
+    check("edit element needs a layer", dw.edit_element(show=False) is False)
+
 
 def test_topology_from_geometry():
     print("Topology from geometry")
@@ -416,12 +452,46 @@ def test_pattern_curve_dialog():
           len(cancelled.patterns))
 
 
+def test_element_dialog():
+    print("Element dialog")
+    from hydraulic_modeler.element_dialog import ElementDialog
+
+    QgsProject.instance().removeAllMapLayers()
+    nodes, links = _memory_layers()
+    QgsProject.instance().addMapLayer(nodes)
+    QgsProject.instance().addMapLayer(links)
+
+    dialog = ElementDialog(nodes, 1, related_layers=[links])
+    check("title set", "nodes" in dialog.titleLabel.text(),
+          dialog.titleLabel.text())
+    check("editor per field",
+          len(dialog._editors) == nodes.fields().count(),
+          (len(dialog._editors), nodes.fields().count()))
+    check("related listed", dialog.relatedList.count() >= 1,
+          dialog.relatedList.count())
+
+    for _index, field, editor in dialog._editors:
+        if field.name() == "elev":
+            editor.setValue(123.0)
+    check("apply", dialog.apply())
+    check("elevation written",
+          abs(nodes.getFeature(1)["elev"] - 123.0) < 1e-9, nodes.getFeature(1)["elev"])
+
+    dialog._jump(dialog.relatedList.item(0))
+    check("jumped to link",
+          dialog.layer is links and dialog.fid is not None,
+          (dialog.layer.name() if dialog.layer else None, dialog.fid))
+    check("form rebuilt", len(dialog._editors) == links.fields().count(),
+          len(dialog._editors))
+
+
 def main():
     test_dock_widget()
     test_layer_io()
     test_topology_from_geometry()
     test_project_creation()
     test_pattern_curve_dialog()
+    test_element_dialog()
     app.exitQgis()
     print()
     if FAILS:

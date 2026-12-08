@@ -41,6 +41,7 @@ from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
                            SETTINGS_FILE, ProjectError, recent_projects,
                            remember_project)
 from .core.qgis_io import ModelIO
+from .element_dialog import ElementDialog
 from .core.theming import theme_results as apply_theme
 
 FORM_CLASS, _ = uic.loadUiType(
@@ -72,6 +73,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("importInpButton", "mActionReload.svg"),
         ("exportInpButton", "mActionFileSave.svg"),
         ("patternCurveButton", "mActionEditTable.svg"),
+        ("editElementButton", "mActionOpenTable.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -132,24 +134,35 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             max(self.formatCombo.findData(DEFAULT_FORMAT), 0))
 
     def _connect_signals(self):
-        self.browseButton.clicked.connect(self.browse_directory)
-        self.createProjectButton.clicked.connect(self.create_project)
-        self.openProjectButton.clicked.connect(self.open_project)
-        self.backupButton.clicked.connect(self.backup_project)
-        self.importInpButton.clicked.connect(self.import_inp)
-        self.exportInpButton.clicked.connect(self.export_inp)
-        self.patternCurveButton.clicked.connect(self.edit_patterns_curves)
-        self.crsButton.clicked.connect(self.choose_crs)
+        # Buttons go through _on(): clicked(bool) would otherwise be passed
+        # as the first argument of slots that take optional parameters
+        # (a path, a directory, a confirmation flag), making them no-ops.
+        for button, slot in (
+                (self.browseButton, self.browse_directory),
+                (self.createProjectButton, self.create_project),
+                (self.openProjectButton, self.open_project),
+                (self.backupButton, self.backup_project),
+                (self.importInpButton, self.import_inp),
+                (self.exportInpButton, self.export_inp),
+                (self.patternCurveButton, self.edit_patterns_curves),
+                (self.editElementButton, self.edit_element),
+                (self.crsButton, self.choose_crs),
+                (self.loadLayersButton, self.load_from_layers),
+                (self.loadInpButton, self.open_inp_file),
+                (self.runButton, self.run_analysis),
+                (self.writeButton, self.write_results),
+                (self.themeButton, self.theme_results),
+                (self.clearButton, self.clear_output)):
+            self._on(button, slot)
         self.recentCombo.activated.connect(self._open_recent)
-        self.loadLayersButton.clicked.connect(self.load_from_layers)
-        self.loadInpButton.clicked.connect(self.open_inp_file)
-        self.runButton.clicked.connect(self.run_analysis)
-        self.writeButton.clicked.connect(self.write_results)
-        self.themeButton.clicked.connect(self.theme_results)
-        self.clearButton.clicked.connect(self.clear_output)
         self.periodSlider.valueChanged.connect(self._on_period_changed)
         QgsProject.instance().layerWasAdded.connect(self.refresh_layers)
         QgsProject.instance().layersRemoved.connect(self.refresh_layers)
+
+    @staticmethod
+    def _on(button, slot):
+        """Connect a button to a slot, dropping the clicked(bool) argument."""
+        button.clicked.connect(lambda _checked=False, fn=slot: fn())
 
     def refresh_layers(self, *_args):
         for combo, kind in ((self.nodeLayerCombo, "point"),
@@ -438,6 +451,27 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self._log("Saved %d patterns and %d curves."
                   % (len(self.project.patterns),
                      len(self.project.curves)))
+        return True
+
+    def edit_element(self, layer=None, fid=None, show=True):
+        """Open the property editor for a feature of the active layer."""
+        if layer is None and self.iface is not None:
+            layer = self.iface.activeLayer()
+        if not isinstance(layer, QgsVectorLayer):
+            self._log("Select a vector layer in QGIS first.", error=True)
+            return False
+        if fid is None:
+            ids = layer.selectedFeatureIds()
+            if not ids:
+                self._log("Select a feature in '%s' first." % layer.name(),
+                          error=True)
+                return False
+            fid = ids[0]
+        related = [self._selected_layer(self.nodeLayerCombo),
+                   self._selected_layer(self.linkLayerCombo)]
+        dialog = ElementDialog(layer, fid, related_layers=related, parent=self)
+        if show:
+            dialog.exec_()
         return True
 
     def import_inp(self, path=None, confirm=True):

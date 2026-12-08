@@ -87,6 +87,9 @@ You can also skip this and work on layers that already exist.
    steps through the results.
 7. Press **Write results** to add the result fields to your layers, then
    **Theme results** to colour them by pressure and velocity.
+8. **Edit element...** opens the properties of the selected feature, with a
+   browser that jumps to the connected elements (a node's pipes, a pipe's
+   nodes).
 
 ## Validation
 
