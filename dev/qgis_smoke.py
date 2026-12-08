@@ -51,6 +51,7 @@ from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
     HydraulicModelerDockWidget)
 from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
 from hydraulic_modeler.core.units import FLOW_FACTORS             # noqa: E402
+from hydraulic_modeler.core.qgis_io import ModelIO                # noqa: E402
 from hydraulic_modeler.core.project import (HydraulicProject,       # noqa: E402
                                             recent_projects, SETTINGS_ENV)
 
@@ -297,9 +298,68 @@ def test_layer_io():
           len(node_renderer.ranges()))
 
 
+def test_topology_from_geometry():
+    print("Topology from geometry")
+    nodes = QgsVectorLayer(
+        "Point?crs=EPSG:32644&field=id:string&field=elevation:double",
+        "topo_nodes", "memory")
+    prov = nodes.dataProvider()
+    for nid, x, y, elev in (("N1", 0.0, 0.0, 100.0), ("N2", 100.0, 0.0, 90.0),
+                           ("N3", 100.0, 100.0, 80.0)):
+        f = QgsFeature()
+        f.setAttributes([nid, elev])
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+        prov.addFeature(f)
+
+    # no from/to fields at all: the topology must come from the geometry
+    links = QgsVectorLayer(
+        "LineString?crs=EPSG:32644&field=id:string&field=diameter:double",
+        "topo_links", "memory")
+    lp = links.dataProvider()
+    for lid, a, b in (("L1", (0.0, 0.0), (100.0, 0.0)),
+                     ("L2", (100.0, 0.0), (100.0, 100.0))):
+        f = QgsFeature()
+        f.setAttributes([lid, 300.0])
+        f.setGeometry(QgsGeometry.fromPolylineXY(
+            [QgsPointXY(*a), QgsPointXY(*b)]))
+        lp.addFeature(f)
+
+    io = ModelIO()
+    net = io.from_layers(nodes, links, flow_units=C.EN_LPS,
+                         snap_tolerance=1.0)
+    check("links built", net.link_count == 2, net.link_count)
+    l1 = net.get_link("L1")
+    check("endpoint snapped from", net.nodes[l1.n1].id == "N1",
+          net.nodes[l1.n1].id)
+    check("endpoint snapped to", net.nodes[l1.n2].id == "N2",
+          net.nodes[l1.n2].id)
+    l2 = net.get_link("L2")
+    check("second link start", net.nodes[l2.n1].id == "N2",
+          net.nodes[l2.n1].id)
+    check("second link end", net.nodes[l2.n2].id == "N3",
+          net.nodes[l2.n2].id)
+
+    # a link that ends far from any node must fail, not silently disconnect
+    far = QgsVectorLayer(
+        "LineString?crs=EPSG:32644&field=id:string", "far_links", "memory")
+    fp = far.dataProvider()
+    f = QgsFeature()
+    f.setAttributes(["F1"])
+    f.setGeometry(QgsGeometry.fromPolylineXY(
+        [QgsPointXY(0.0, 0.0), QgsPointXY(500.0, 500.0)]))
+    fp.addFeature(f)
+    try:
+        io.from_layers(nodes, far, flow_units=C.EN_LPS, snap_tolerance=1.0)
+        check("unattached link rejected", False)
+    except Exception as exc:
+        check("unattached link rejected", "cannot be attached" in str(exc),
+              exc)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
+    test_topology_from_geometry()
     test_project_creation()
     app.exitQgis()
     print()

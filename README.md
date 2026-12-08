@@ -19,7 +19,9 @@ independent solver.
   - EPANET `.inp` files (reader and writer, full section coverage)
   - QGIS layers: a nodes point layer plus a links line layer, with
     case-insensitive field aliases (`id`, `elevation`, `demand`, `from`, `to`,
-    `length`, `diameter`, `roughness`, ...)
+    `length`, `diameter`, `roughness`, ...). A link layer only needs an ID:
+    missing FROM/TO values are snapped to the nearest node from the link
+    geometry
 - **Analysis**
   - Steady-state and extended-period simulation (tank levels integrate
     between periods)

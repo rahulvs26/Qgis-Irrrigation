@@ -134,13 +134,18 @@ class ModelIO(object):
 
     def __init__(self, iface=None):
         self.iface = iface
+        #: Snap distance (layer CRS units) used to attach link endpoints to
+        #: nodes when the link layer has no FROM/TO values.  ``None`` picks
+        #: a small fraction of the layer extent.
+        self.snap_tolerance = None
+        self._node_points = []
 
     # ------------------------------------------------------------------
     # layers -> network
     # ------------------------------------------------------------------
     def from_layers(self, node_layer, link_layer=None,
                     flow_units=C.EN_GPM, headloss=C.EN_HW,
-                    duration=0, hyd_step=3600):
+                    duration=0, hyd_step=3600, snap_tolerance=None):
         """Build a Network from a point layer and an optional line layer.
 
         Attribute values are read in the same units EPANET uses for INP
@@ -148,7 +153,12 @@ class ModelIO(object):
         elevation and length are feet and diameter inches; with SI flow
         units they are metres and millimetres. Demands and flows are always
         in the selected flow unit.
+
+        The link layer only needs an ID: when its FROM/TO values are missing
+        (or point at unknown nodes) the endpoints are snapped to the nearest
+        node, within ``snap_tolerance`` layer units.
         """
+        self.snap_tolerance = snap_tolerance
         net = Network()
         net.options.flow_units = flow_units
         net.options.headloss = headloss
@@ -205,6 +215,7 @@ class ModelIO(object):
             node.emitter = emitter if ntype == C.EN_JUNCTION else 0.0
             if pt is not None:
                 node.x, node.y = pt.x(), pt.y()
+                self._node_points.append((node.id, node.x, node.y))
             if ntype == C.EN_TANK:
                 node.tank_minlevel = 0.0
                 node.tank_maxlevel = 20.0
@@ -216,11 +227,10 @@ class ModelIO(object):
 
     def _read_links(self, net, layer):
         fields = _field_map(layer, LINK_ALIASES)
+        if "id" not in fields:
+            raise EpanetError(200, "The link layer needs an ID field.")
         u = _units(net)
-        for need in ("id", "from", "to"):
-            if need not in fields:
-                raise EpanetError(
-                    200, "The link layer needs an ID, FROM and TO field.")
+        tolerance = self._snap_tolerance(layer)
         seen = set()
         for feat in layer.getFeatures():
             lid = _raw(feat, fields.get("id"))
@@ -231,9 +241,22 @@ class ModelIO(object):
                 raise EpanetError(200, "Duplicate link ID '%s'." % lid)
             a = _raw(feat, fields.get("from"))
             b = _raw(feat, fields.get("to"))
+            a = str(a).strip() if a is not None else None
+            b = str(b).strip() if b is not None else None
+            geom = _geometry(feat)
+            # Complete missing endpoints from the link geometry.
+            if (a is None or b is None) and geom is not None:
+                vertices = (geom.asMultiPolyline()[0] if geom.isMultipart()
+                            else geom.asPolyline())
+                if len(vertices) >= 2:
+                    if a is None or net.get_node(a) is None:
+                        a = self._nearest_node(vertices[0], tolerance)
+                    if b is None or net.get_node(b) is None:
+                        b = self._nearest_node(vertices[-1], tolerance)
             if a is None or b is None:
-                continue
-            a, b = str(a).strip(), str(b).strip()
+                raise EpanetError(
+                    200, "Link '%s' cannot be attached to nodes; check its "
+                         "geometry or the snap tolerance." % lid)
             n1, n2 = net.get_node(a), net.get_node(b)
             if n1 is None or n2 is None:
                 raise EpanetError(
@@ -270,6 +293,25 @@ class ModelIO(object):
                                      for p in parts[0]]
             net.add_link(link)
             seen.add(lid)
+
+    def _snap_tolerance(self, layer):
+        if self.snap_tolerance is not None:
+            return float(self.snap_tolerance)
+        extent = layer.extent()
+        diagonal = math.hypot(extent.width(), extent.height())
+        return max(diagonal * 1.0e-4, 1.0e-9)
+
+    def _nearest_node(self, point, tolerance):
+        """ID of the node nearest to ``point``, if within ``tolerance``."""
+        best_id = None
+        best_dist = None
+        for node_id, x, y in self._node_points:
+            dist = math.hypot(point.x() - x, point.y() - y)
+            if best_dist is None or dist < best_dist:
+                best_id, best_dist = node_id, dist
+        if best_dist is not None and best_dist <= tolerance:
+            return best_id
+        return None
 
     # ------------------------------------------------------------------
     # network -> layers
