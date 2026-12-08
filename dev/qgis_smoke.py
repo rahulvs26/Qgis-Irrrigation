@@ -491,6 +491,41 @@ def test_element_dialog():
           len(dialog._editors))
 
 
+def test_rules_dialog():
+    print("Rules editor")
+    from hydraulic_modeler.rules_dialog import RulesDialog
+    from hydraulic_modeler.core.rules import Rule
+    from hydraulic_modeler.core.project import HydraulicProject
+
+    dialog = RulesDialog([Rule("1", ["IF SYSTEM TIME >= 2:00",
+                                     "THEN PIPE P1 STATUS IS CLOSED"])])
+    check("rule listed", dialog.ruleList.count() == 1,
+          dialog.ruleList.count())
+    check("rule text shown",
+          dialog.textEdit.toPlainText().startswith("RULE 1"),
+          dialog.textEdit.toPlainText())
+    dialog._add()
+    check("rule added", len(dialog.rules) == 2, len(dialog.rules))
+    dialog.textEdit.setPlainText("RULE 9\nIF SYSTEM TIME >= 1:00\n"
+                                 "THEN PIPE P1 STATUS IS OPEN")
+    check("edited rule applied", dialog._apply() and
+          dialog.rules[1].id == "9", [r.id for r in dialog.rules])
+    dialog.textEdit.setPlainText("RULE 9\nTHEN PIPE P1 STATUS IS OPEN")
+    check("bad rule is reported",
+          bool(dialog._problem(dialog._collect())))
+
+    project = HydraulicProject.__new__(HydraulicProject)
+    project.patterns, project.curves = [], []
+    project.controls, project.options = [], {}
+    project.rules = dialog.rules
+    data = project.component_data()
+    project.rules = []
+    project.load_component_data(data)
+    check("rules persist in project data",
+          [r.id for r in project.rules] == ["1", "9"],
+          [r.id for r in project.rules])
+
+
 def test_control_dialog():
     print("Control editor")
     from hydraulic_modeler.control_dialog import ControlDialog
@@ -813,6 +848,7 @@ def main():
     test_pattern_curve_dialog()
     test_element_dialog()
     test_control_dialog()
+    test_rules_dialog()
     test_demand_dialog()
     test_scenarios()
     test_layer_set()

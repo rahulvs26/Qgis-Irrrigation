@@ -148,6 +148,12 @@ def validate_network(net):
                 "Junction has a negative demand (%.3f)." % node.base_demand,
                 node.id))
 
+    # --- rules -------------------------------------------------------
+    if getattr(net, "rules", None):
+        from .rules import check_rules
+        for rule_id, message in check_rules(net):
+            issues.append(Issue(ERROR, "rule", message, rule_id))
+
     # --- controls ----------------------------------------------------
     for ctrl in net.controls:
         if net.get_link(ctrl.link) is None:

@@ -17,6 +17,7 @@ from qgis.PyQt.QtCore import QVariant
 
 from . import constants as C
 from .model import Control, Curve, Pattern
+from .rules import Rule
 from .theming import apply_element_style
 
 NODE_FIELDS = (
@@ -217,6 +218,7 @@ class HydraulicProject(object):
         self.patterns = []
         self.curves = []
         self.controls = []
+        self.rules = []
         self.options = {}
         # named snapshots of the model parameters
         self.scenarios = {}
@@ -355,6 +357,7 @@ class HydraulicProject(object):
             curve.points = list(stored.points)
         for control in self.controls:
             net.controls.append(control)
+        net.rules = [Rule(r.id, r.lines) for r in self.rules]
         for key, value in self.options.items():
             if hasattr(net.options, key):
                 setattr(net.options, key, value)
@@ -365,6 +368,7 @@ class HydraulicProject(object):
         self.patterns = list(net.patterns)
         self.curves = list(net.curves)
         self.controls = list(net.controls)
+        self.rules = list(getattr(net, 'rules', []))
         self.options = {}
         for key in COMPONENT_OPTIONS:
             if hasattr(net.options, key):
@@ -579,6 +583,9 @@ class HydraulicProject(object):
                 for cv in self.curves]
         if self.controls:
             data["controls"] = [_control_to_dict(c) for c in self.controls]
+        if self.rules:
+            data["rules"] = [{"id": r.id, "lines": list(r.lines)}
+                              for r in self.rules]
         if self.options:
             data["options"] = dict(self.options)
         return data
@@ -599,6 +606,8 @@ class HydraulicProject(object):
             self.curves.append(curve)
         self.controls = [_control_from_dict(entry)
                          for entry in data.get("controls", [])]
+        self.rules = [Rule(e["id"], e.get("lines", []))
+                      for e in data.get("rules", [])]
         self.options = dict(data.get("options", {}))
         return self
 

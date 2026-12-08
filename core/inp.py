@@ -13,6 +13,7 @@ from . import headloss as HL
 from .model import (Network, Node, Link, Pattern, Curve, Control,
                     EpanetError)
 from .units import Units
+from .rules import parse_rules_section
 
 SECTIONS = {
     "TITLE", "JUNCTIONS", "RESERVOIRS", "TANKS", "PIPES", "PUMPS",
@@ -162,6 +163,7 @@ class InpReader(object):
         self._read_emitters(raw.get("EMITTERS", []))
         self._read_status(raw.get("STATUS", []))
         self._read_controls(raw.get("CONTROLS", []))
+        net.rules = parse_rules_section(raw.get("RULES", []))
         self._read_coordinates(raw.get("COORDINATES", []))
         self._read_vertices(raw.get("VERTICES", []))
         self._resolve()
@@ -879,6 +881,14 @@ class InpWriter(object):
                         "TIME" if c.ctype == C.EN_TIMER else "CLOCKTIME",
                         seconds_to_clock(c.time)))
             L.append("")
+
+        if getattr(net, "rules", None):
+            L.append("[RULES]")
+            for r in net.rules:
+                L.append("RULE %s" % r.id)
+                for line in r.lines:
+                    L.append(line)
+                L.append("")
 
         L.append("[OPTIONS]")
         L.append(" UNITS               %s" % C.FLOW_UNIT_NAMES[o.flow_units])

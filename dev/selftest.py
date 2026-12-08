@@ -1,4 +1,4 @@
-"""Self-contained checks for the hydraulic engine (no QGIS required).
+﻿"""Self-contained checks for the hydraulic engine (no QGIS required).
 
 Run with any Python that has numpy::
 
@@ -324,6 +324,67 @@ def test_sectors():
           [s.link_ids for s in split])
 
 
+RULE_INP = """\
+[JUNCTIONS]
+ J1  100  50
+ J2   90  25
+
+[RESERVOIRS]
+ R1  150
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  J1  J2   800  10  120  0  Open
+ P3  J1  J2   800  10  120  0  Open
+
+[RULES]
+RULE 1
+IF SYSTEM TIME >= 2:00
+AND NODE J2 PRESSURE ABOVE 1
+THEN PIPE P3 STATUS IS CLOSED
+PRIORITY 1
+
+RULE 2
+IF NODE J1 PRESSURE BELOW 0
+THEN PIPE P2 STATUS IS CLOSED
+ELSE PIPE P2 STATUS IS OPEN
+
+[OPTIONS]
+ UNITS                GPM
+ HEADLOSS             H-W
+
+[TIMES]
+ DURATION             4:00
+ HYDRAULIC TIMESTEP   1:00
+"""
+
+
+def test_rules():
+    from core.rules import check_rules
+    path = _write_temp(RULE_INP, "_selftest_rules.inp")
+    net = read_inp(path)
+    check("rules are read", len(net.rules) == 2, len(net.rules))
+    check("rules reference real objects", not check_rules(net),
+          check_rules(net))
+    HydraulicSolver(net).run_extended()
+    p3 = net.get_link("P3").index
+    q = [abs(p["link_flow"][p3]) for p in net.periods]
+    check("rule leaves P3 open before 2:00", q[0] > 1e-6 and q[1] > 1e-6, q)
+    check("rule closes P3 from 2:00", q[2] < 1e-9 and q[4] < 1e-9, q)
+    out = _write_temp("", "_selftest_rules_out.inp")
+    write_inp(net, out)
+    again = read_inp(out)
+    check("rules survive an INP round trip",
+          [r.text for r in again.rules] == [r.text for r in net.rules])
+    bad = read_inp(_write_temp(RULE_INP.replace("THEN PIPE P3",
+                                                "THEN PIPE PX"),
+                               "_selftest_rules_bad.inp"))
+    check("unknown link in a rule is reported", bool(check_rules(bad)))
+    for p in (path, out, bad.options.inp_file):
+        if p and os.path.exists(p):
+            os.remove(p)
+
+
 def main():
     test_options()
     test_steady_state()
@@ -334,6 +395,7 @@ def main():
     test_period_browser()
     test_validation()
     test_sectors()
+    test_rules()
     print()
     if FAILS:
         print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))

@@ -590,6 +590,10 @@ class HydraulicSolver(object):
         """Apply simple controls for time ``t``; returns True if anything changed."""
         net = self.net
         changed = False
+        if getattr(net, "rules", None):
+            from .rules import RuleEngine
+            if RuleEngine(net).step(t):
+                changed = True
         for c in net.controls:
             link = net.get_link(c.link)
             if link is None:

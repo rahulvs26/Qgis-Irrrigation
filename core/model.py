@@ -293,6 +293,7 @@ class Network(object):
         self.patterns = []
         self.curves = []
         self.controls = []
+        self.rules = []          # core.rules.Rule objects
         self.options = Options()
         self.times = Times()
         self.title = []

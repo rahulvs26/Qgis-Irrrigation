@@ -206,6 +206,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.exportInpButton, self.export_inp),
                 (self.patternCurveButton, self.edit_patterns_curves),
                 (self.controlButton, self.edit_controls),
+                (self.rulesButton, self.edit_rules),
                 (self.scenarioButton, self.manage_scenarios),
                 (self.editElementButton, self.edit_element),
                 (self.demandButton, self.edit_demands),
@@ -659,6 +660,24 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self._log("Saved %d controls." % len(self.project.controls))
+        return True
+
+    def edit_rules(self, show=True):
+        """Open the rule-based control editor for the current project."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        from .rules_dialog import RulesDialog
+        dialog = RulesDialog(self.project.rules, self.net, self)
+        if show and dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return False
+        self.project.rules = dialog.rules
+        try:
+            self.project.save_settings()
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._log("Saved %d rules." % len(self.project.rules))
         return True
 
     def import_inp(self, path=None, confirm=True):
