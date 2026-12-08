@@ -485,6 +485,52 @@ def test_element_dialog():
           len(dialog._editors))
 
 
+def test_control_dialog():
+    print("Control editor")
+    from hydraulic_modeler.control_dialog import ControlDialog
+    from hydraulic_modeler.core.model import Control
+
+    control = Control()
+    control.link = "P2"
+    control.node = "T1"
+    control.ctype = C.EN_HILEVEL
+    control.setting = C.EN_CLOSED
+    control.grade = 8.0
+
+    dialog = ControlDialog([control], ["P1", "P2"], ["T1", "J1"])
+    check("controls listed", dialog.controlList.count() == 1,
+          dialog.controlList.count())
+    check("link choices", dialog.linkCombo.count() == 2,
+          dialog.linkCombo.count())
+    check("loaded type", dialog.typeCombo.currentData() == C.EN_HILEVEL,
+          dialog.typeCombo.currentData())
+    check("loaded level", abs(dialog.levelSpin.value() - 8.0) < 1e-9,
+          dialog.levelSpin.value())
+    check("level widgets enabled",
+          dialog.nodeCombo.isEnabled() and not dialog.timeEdit.isEnabled())
+
+    dialog.levelSpin.setValue(12.5)
+    dialog._update()
+    check("updated level", dialog.controls[0].grade == 12.5,
+          dialog.controls[0].grade)
+
+    dialog.typeCombo.setCurrentIndex(dialog.typeCombo.findData(C.EN_TIMER))
+    dialog.linkCombo.setCurrentText("P1")
+    dialog.actionCombo.setCurrentIndex(0)
+    dialog.timeEdit.setText("2:30")
+    dialog._add()
+    check("added control", len(dialog.controls) == 2, len(dialog.controls))
+    check("timer time", dialog.controls[1].time == 9000,
+          dialog.controls[1].time)
+    check("timer setting", dialog.controls[1].setting == C.EN_OPEN,
+          dialog.controls[1].setting)
+    check("time widgets enabled",
+          dialog.timeEdit.isEnabled() and not dialog.levelSpin.isEnabled())
+
+    dialog.accept()
+    check("original untouched", control.grade == 8.0, control.grade)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -492,6 +538,7 @@ def main():
     test_project_creation()
     test_pattern_curve_dialog()
     test_element_dialog()
+    test_control_dialog()
     app.exitQgis()
     print()
     if FAILS:

@@ -72,7 +72,7 @@ def _parse_multiplier(tok, default=1.0):
     return default
 
 
-def _clock_to_seconds(tok):
+def clock_to_seconds(tok):
     """Convert ``H:MM`` / ``H:MM:SS`` / ``decimal hours`` to seconds."""
     if not tok:
         return 0
@@ -236,23 +236,23 @@ class InpReader(object):
             key = tok[0].upper()
             val = tok[1]
             if key == "DURATION":
-                t.duration = _clock_to_seconds(val)
+                t.duration = clock_to_seconds(val)
             elif key == "HYDRAULIC TIMESTEP":
-                t.hyd_step = _clock_to_seconds(val) or 3600
+                t.hyd_step = clock_to_seconds(val) or 3600
             elif key == "QUALITY TIMESTEP":
-                t.qual_step = _clock_to_seconds(val)
+                t.qual_step = clock_to_seconds(val)
             elif key == "PATTERN TIMESTEP":
-                t.pattern_step = _clock_to_seconds(val) or 3600
+                t.pattern_step = clock_to_seconds(val) or 3600
             elif key == "PATTERN START":
-                t.pattern_start = _clock_to_seconds(val)
+                t.pattern_start = clock_to_seconds(val)
             elif key == "REPORT TIMESTEP":
-                t.report_step = _clock_to_seconds(val) or 3600
+                t.report_step = clock_to_seconds(val) or 3600
             elif key == "REPORT START":
-                t.report_start = _clock_to_seconds(val)
+                t.report_start = clock_to_seconds(val)
             elif key == "RULE TIMESTEP":
-                t.rule_step = _clock_to_seconds(val) or 360
+                t.rule_step = clock_to_seconds(val) or 360
             elif key == "START CLOCKTIME":
-                t.pattern_start = _clock_to_seconds(val)
+                t.pattern_start = clock_to_seconds(val)
             elif key == "STATISTIC":
                 t.statistic = {"NONE": C.EN_SERIES, "SERIES": C.EN_SERIES,
                                "AVERAGE": C.EN_AVERAGE,
@@ -535,7 +535,7 @@ class InpReader(object):
                                 C.EN_CLOSED if s == "CLOSED" else
                                 _as_float(s))
                 ctrl.ctype = C.EN_TIMER
-                ctrl.time = _clock_to_seconds(m.group(3))
+                ctrl.time = clock_to_seconds(m.group(3))
                 net.controls.append(ctrl)
                 continue
             m = re.match(r"(\S+)\s+(\S+)\s+AT\s+CLOCKTIME\s+(\S+)",
@@ -547,7 +547,7 @@ class InpReader(object):
                                 C.EN_CLOSED if s == "CLOSED" else
                                 _as_float(s))
                 ctrl.ctype = C.EN_TIMEOFDAY
-                ctrl.time = _clock_to_seconds(m.group(3))
+                ctrl.time = clock_to_seconds(m.group(3))
                 net.controls.append(ctrl)
 
     def _read_coordinates(self, rows):

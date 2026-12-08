@@ -73,7 +73,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("importInpButton", "mActionReload.svg"),
         ("exportInpButton", "mActionFileSave.svg"),
         ("patternCurveButton", "mActionEditTable.svg"),
-        ("editElementButton", "mActionOpenTable.svg"),
+        ("controlButton", "mActionOpenTable.svg"),
+        ("editElementButton", "mActionCalculateField.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -145,6 +146,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.importInpButton, self.import_inp),
                 (self.exportInpButton, self.export_inp),
                 (self.patternCurveButton, self.edit_patterns_curves),
+                (self.controlButton, self.edit_controls),
                 (self.editElementButton, self.edit_element),
                 (self.crsButton, self.choose_crs),
                 (self.loadLayersButton, self.load_from_layers),
@@ -472,6 +474,27 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         dialog = ElementDialog(layer, fid, related_layers=related, parent=self)
         if show:
             dialog.exec_()
+        return True
+
+    def edit_controls(self, show=True):
+        """Open the simple-control editor for the current project."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        from .control_dialog import ControlDialog
+        link_ids = [l.id for l in self.net.links] if self.net else []
+        node_ids = [n.id for n in self.net.nodes] if self.net else []
+        dialog = ControlDialog(self.project.controls, link_ids, node_ids,
+                               self)
+        if show and dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return False
+        self.project.controls = dialog.controls
+        try:
+            self.project.save_settings()
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._log("Saved %d controls." % len(self.project.controls))
         return True
 
     def import_inp(self, path=None, confirm=True):
