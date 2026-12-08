@@ -316,6 +316,55 @@ class ModelIO(object):
     # ------------------------------------------------------------------
     # network -> layers
     # ------------------------------------------------------------------
+    def node_demands(self, node_layer, net=None):
+        """``[(node id, demand, pattern)]`` in display units from a layer."""
+        fields = _field_map(node_layer, NODE_ALIASES)
+        id_field = fields.get("id")
+        if not id_field:
+            return []
+        net = net or Network()
+        u = _units(net)
+        rows = []
+        for feat in node_layer.getFeatures():
+            nid = _raw(feat, id_field)
+            if nid is None:
+                continue
+            demand = _as_float(_raw(feat, fields.get("demand")), 0.0)
+            pattern = _raw(feat, fields.get("pattern"))
+            rows.append((str(nid).strip(), demand,
+                         str(pattern).strip() if pattern else ""))
+        return rows
+
+    def write_demands(self, node_layer, values):
+        """Write ``{node id: (demand, pattern)}`` into a node layer."""
+        fields = _field_map(node_layer, NODE_ALIASES)
+        id_field = fields.get("id")
+        demand_field = fields.get("demand")
+        pattern_field = fields.get("pattern")
+        if not id_field or not demand_field:
+            return False
+        ids = {}
+        for feat in node_layer.getFeatures():
+            key = _raw(feat, id_field)
+            if key is not None:
+                ids[str(key).strip()] = feat.id()
+        updates = {}
+        for node_id, (demand, pattern) in values.items():
+            fid = ids.get(str(node_id))
+            if fid is None:
+                continue
+            change = {node_layer.fields().indexFromName(demand_field): demand}
+            if pattern_field:
+                change[node_layer.fields().indexFromName(pattern_field)] = \
+                    pattern
+            updates[fid] = change
+        if not updates:
+            return False
+        ok = node_layer.dataProvider().changeAttributeValues(updates)
+        if ok:
+            node_layer.triggerRepaint()
+        return bool(ok)
+
     def write_results(self, net, node_layer, link_layer=None):
         """Add result fields to the layers and fill them in."""
         u = _units(net)

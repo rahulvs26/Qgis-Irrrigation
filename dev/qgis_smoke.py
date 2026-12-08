@@ -531,6 +531,46 @@ def test_control_dialog():
     check("original untouched", control.grade == 8.0, control.grade)
 
 
+def test_demand_dialog():
+    print("Demand manager")
+    from hydraulic_modeler.demand_dialog import DemandDialog
+
+    rows = [("J1", 5.0, "PAT"), ("J2", 8.0, "")]
+    dialog = DemandDialog(rows, ["PAT", "PX"], "LPS")
+    check("rows loaded", dialog.table.rowCount() == 2,
+          dialog.table.rowCount())
+    check("values read", dialog.values()["J1"] == (5.0, "PAT"),
+          dialog.values())
+
+    dialog.table.item(1, 1).setText("12.5")
+    check("edited demand", dialog.values()["J2"][0] == 12.5,
+          dialog.values()["J2"])
+
+    path = os.path.join(HERE, "_tmp_demands.csv")
+    try:
+        check("export csv", dialog.export_csv(path=path))
+        check("csv exists", os.path.exists(path))
+        other = DemandDialog(rows, ["PAT"], "LPS")
+        check("import csv", other.import_csv(path=path))
+        check("imported value", other.values()["J2"][0] == 12.5,
+              other.values()["J2"])
+        check("imported pattern", other.values()["J1"][1] == "PAT",
+              other.values()["J1"])
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+    # writing demands back into a layer
+    QgsProject.instance().removeAllMapLayers()
+    nodes, _links = _memory_layers()
+    io = ModelIO()
+    read_rows = io.node_demands(nodes)
+    check("layer rows read", len(read_rows) == 3, len(read_rows))
+    check("write demands", io.write_demands(nodes, {"A": (42.0, "")}))
+    written = {f["id"]: f["demand"] for f in nodes.getFeatures()}
+    check("demand written", written["A"] == 42.0, written)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -539,6 +579,7 @@ def main():
     test_pattern_curve_dialog()
     test_element_dialog()
     test_control_dialog()
+    test_demand_dialog()
     app.exitQgis()
     print()
     if FAILS:

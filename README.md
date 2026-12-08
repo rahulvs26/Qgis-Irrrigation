@@ -90,6 +90,8 @@ You can also skip this and work on layers that already exist.
 8. **Edit element...** opens the properties of the selected feature, with a
    browser that jumps to the connected elements (a node's pipes, a pipe's
    nodes).
+9. **Demands...** edits the base demand and pattern of every junction, with
+   CSV import and export.
 
 ## Validation
 

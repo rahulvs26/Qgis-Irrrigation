@@ -75,6 +75,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("patternCurveButton", "mActionEditTable.svg"),
         ("controlButton", "mActionOpenTable.svg"),
         ("editElementButton", "mActionCalculateField.svg"),
+        ("demandButton", "mActionNewAttribute.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -148,6 +149,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.patternCurveButton, self.edit_patterns_curves),
                 (self.controlButton, self.edit_controls),
                 (self.editElementButton, self.edit_element),
+                (self.demandButton, self.edit_demands),
                 (self.crsButton, self.choose_crs),
                 (self.loadLayersButton, self.load_from_layers),
                 (self.loadInpButton, self.open_inp_file),
@@ -474,6 +476,43 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         dialog = ElementDialog(layer, fid, related_layers=related, parent=self)
         if show:
             dialog.exec_()
+        return True
+
+    def edit_demands(self, show=True):
+        """Open the demand manager for the selected nodes layer."""
+        node_layer = self._selected_layer(self.nodeLayerCombo)
+        if node_layer is None:
+            self._log("Select a nodes layer first.", error=True)
+            return False
+        from .demand_dialog import DemandDialog
+
+        rows = self.model_io.node_demands(node_layer, self.net)
+        pattern_ids = [p.id for p in self.project.patterns] \
+            if self.project is not None else []
+        for _node_id, _demand, pattern in rows:
+            if pattern and pattern not in pattern_ids:
+                pattern_ids.append(pattern)
+        units = Units(self.flowUnitsCombo.currentData())
+        dialog = DemandDialog(rows, pattern_ids, units.flow_unit_name, self)
+        if show and dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return False
+        values = dialog.values()
+        try:
+            written = self.model_io.write_demands(node_layer, values)
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        if not written:
+            self._log("No demands were written.", error=True)
+            return False
+        if self.net is not None:
+            for node_id, (demand, pattern) in values.items():
+                node = self.net.get_node(node_id)
+                if node is None:
+                    continue
+                node.base_demand = units.from_display_flow(demand)
+                node.pattern = pattern or None
+        self._log("Demands written to '%s'." % node_layer.name())
         return True
 
     def edit_controls(self, show=True):
