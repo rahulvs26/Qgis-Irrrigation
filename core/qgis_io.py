@@ -31,6 +31,11 @@ NODE_ALIASES = {
     "pattern": ("pattern", "pattern_id", "pat"),
     "type": ("type", "node_type", "kind"),
     "emitter": ("emitter", "emitter_coeff", "emitter_coefficient"),
+    "init_level": ("init_level", "tank_level", "initial_level", "level"),
+    "min_level": ("min_level", "tank_minlevel", "minlevel"),
+    "max_level": ("max_level", "tank_maxlevel", "maxlevel"),
+    "tank_diameter": ("tank_diameter", "diameter", "dia"),
+    "min_volume": ("min_volume", "minvol", "tank_minvol"),
 }
 
 LINK_ALIASES = {
@@ -46,6 +51,7 @@ LINK_ALIASES = {
     "type": ("type", "link_type", "kind"),
     "status": ("status", "init_status", "initial_status"),
     "setting": ("setting", "speed", "valve_setting"),
+    "curve": ("curve", "curve_id", "head_curve"),
 }
 
 # Link fields worth storing in a scenario.
@@ -187,7 +193,48 @@ class ModelIO(object):
             raise EpanetError(200, "The link layer contains no usable features.")
         return net
 
-    def _read_nodes(self, net, layer):
+    def from_layer_set(self, layers, flow_units=C.EN_GPM, headloss=C.EN_HW,
+                       duration=0, hyd_step=3600, snap_tolerance=None):
+        """Build a Network from one layer per EPANET element type.
+
+        ``layers`` maps a role (``junctions``, ``reservoirs``, ``tanks``,
+        ``pipes``, ``pumps``, ``valves``) to a layer; missing roles are
+        skipped.  Values follow the same unit convention as
+        :meth:`from_layers`.
+        """
+        self.snap_tolerance = snap_tolerance
+        net = Network()
+        net.options.flow_units = flow_units
+        net.options.headloss = headloss
+        net.times.duration = int(duration)
+        net.times.hyd_step = max(int(hyd_step), 1)
+        net.times.pattern_step = net.times.hyd_step
+        net.times.report_step = net.times.hyd_step
+        net.title = "Model built from a project layer set"
+        self._node_points = []
+
+        for role, node_type in (("junctions", C.EN_JUNCTION),
+                                ("reservoirs", C.EN_RESERVOIR),
+                                ("tanks", C.EN_TANK)):
+            layer = layers.get(role)
+            if layer is not None and layer.isValid():
+                self._read_nodes(net, layer, node_type=node_type)
+        for role, link_type in (("pipes", C.EN_PIPE),
+                                ("pumps", C.EN_PUMP),
+                                ("valves", None)):
+            layer = layers.get(role)
+            if layer is not None and layer.isValid():
+                self._read_links(net, layer, link_type=link_type)
+
+        if net.node_count == 0:
+            raise EpanetError(200, "The node layers contain no usable "
+                                  "features.")
+        if net.link_count == 0:
+            raise EpanetError(200, "The link layers contain no usable "
+                                  "features.")
+        return net
+
+    def _read_nodes(self, net, layer, node_type=None):
         fields = _field_map(layer, NODE_ALIASES)
         if "id" not in fields:
             raise EpanetError(200, "The node layer needs an ID field.")
@@ -202,8 +249,8 @@ class ModelIO(object):
             if nid in seen:
                 raise EpanetError(200, "Duplicate node ID '%s'." % nid)
             word = _raw(feat, fields.get("type"))
-            ntype = C.EN_JUNCTION
-            if word is not None:
+            ntype = C.EN_JUNCTION if node_type is None else node_type
+            if node_type is None and word is not None:
                 ntype = NODE_TYPE_WORDS.get(str(word).strip().lower(),
                                             C.EN_JUNCTION)
             node = Node(nid, ntype)
@@ -227,15 +274,27 @@ class ModelIO(object):
                 node.x, node.y = pt.x(), pt.y()
                 self._node_points.append((node.id, node.x, node.y))
             if ntype == C.EN_TANK:
-                node.tank_minlevel = 0.0
-                node.tank_maxlevel = 20.0
-                node.tank_level = 10.0
-                node.tank_diam = 30.0
-                node.tank_area = math.pi * 15.0 * 15.0
+                node.tank_level = _to_internal(
+                    _as_float(_raw(feat, fields.get("init_level")), 10.0),
+                    u.elev)
+                node.tank_minlevel = _to_internal(
+                    _as_float(_raw(feat, fields.get("min_level")), 0.0),
+                    u.elev)
+                node.tank_maxlevel = _to_internal(
+                    _as_float(_raw(feat, fields.get("max_level")), 20.0),
+                    u.elev)
+                diameter = _to_internal(
+                    _as_float(_raw(feat, fields.get("tank_diameter")),
+                              30.0), u.diam)
+                node.tank_diam = diameter
+                node.tank_area = math.pi * diameter * diameter / 4.0
+                node.tank_minvol = _to_internal(
+                    _as_float(_raw(feat, fields.get("min_volume")), 0.0),
+                    u.volume)
             net.add_node(node)
             seen[nid] = node
 
-    def _read_links(self, net, layer):
+    def _read_links(self, net, layer, link_type=None):
         fields = _field_map(layer, LINK_ALIASES)
         if "id" not in fields:
             raise EpanetError(200, "The link layer needs an ID field.")
@@ -273,11 +332,12 @@ class ModelIO(object):
                     200, "Link '%s' references unknown node '%s'."
                     % (lid, a if n1 is None else b))
             word = _raw(feat, fields.get("type"))
-            ltype = C.EN_PIPE
-            if word is not None:
+            ltype = C.EN_PIPE if link_type is None else link_type
+            if link_type is None and word is not None:
                 ltype = LINK_TYPE_WORDS.get(str(word).strip().lower(),
                                             C.EN_PIPE)
             link = Link(lid, ltype, n1.index, n2.index)
+            link.curve = _raw(feat, fields.get("curve"))
             geom = _geometry(feat)
             length = _as_float(_raw(feat, fields.get("length")), 0.0)
             if geom is not None and not length:
@@ -425,16 +485,36 @@ class ModelIO(object):
 
     def write_results(self, net, node_layer, link_layer=None):
         """Add result fields to the layers and fill them in."""
-        u = _units(net)
+        ok = True
+        if node_layer is not None:
+            ok = self.write_node_results(net, node_layer) and ok
+        if link_layer is not None:
+            ok = self.write_link_results(net, link_layer) and ok
+        return ok
 
+    def write_results_set(self, net, layers, node_roles, link_roles):
+        """Write results into every layer of a project layer set."""
+        ok = True
+        for role in node_roles:
+            layer = layers.get(role)
+            if layer is not None:
+                ok = self.write_node_results(net, layer) and ok
+        for role in link_roles:
+            layer = layers.get(role)
+            if layer is not None:
+                ok = self.write_link_results(net, layer) and ok
+        return ok
+
+    def write_node_results(self, net, layer):
+        """Add the node result fields to one layer and fill them in."""
+        u = _units(net)
         self._ensure_fields(
-            node_layer,
+            layer,
             [("head", QVariant.Double, "Head"),
              ("pressure", QVariant.Double, "Pressure"),
              ("demand_res", QVariant.Double, "Demand"),
              ("hgl", QVariant.Double, "HGL")])
-        node_fields = _field_map(node_layer, NODE_ALIASES)
-        id_field = node_fields.get("id")
+        id_field = _field_map(layer, NODE_ALIASES).get("id")
         values = {}
         for n in net.nodes:
             values[n.id] = {
@@ -443,32 +523,34 @@ class ModelIO(object):
                 "demand_res": n.demand * u.flow,
                 "hgl": n.head * u.head,
             }
-        self._apply(node_layer, id_field, values)
-        node_layer.updateFields()
+        self._apply(layer, id_field, values)
+        layer.updateFields()
+        return True
 
-        if link_layer is not None:
-            self._ensure_fields(
-                link_layer,
-                [("flow", QVariant.Double, "Flow"),
-                 ("velocity", QVariant.Double, "Velocity"),
-                 ("headloss_r", QVariant.Double, "Headloss"),
-                 ("gradient", QVariant.Double, "Gradient"),
-                 ("status_r", QVariant.Int, "Status")])
-            link_fields = _field_map(link_layer, LINK_ALIASES)
-            lid_field = link_fields.get("id")
-            lvalues = {}
-            for l in net.links:
-                length = max(l.length, 1e-9)
-                hl = abs(l.headloss)
-                lvalues[l.id] = {
-                    "flow": l.flow * u.flow,
-                    "velocity": self._velocity(l) * u.velocity,
-                    "headloss_r": hl * u.headloss,
-                    "gradient": (hl / length) if l.is_pipe else 0.0,
-                    "status_r": 1 if l.status == C.EN_OPEN else 0,
-                }
-            self._apply(link_layer, lid_field, lvalues)
-            link_layer.updateFields()
+    def write_link_results(self, net, layer):
+        """Add the link result fields to one layer and fill them in."""
+        u = _units(net)
+        self._ensure_fields(
+            layer,
+            [("flow", QVariant.Double, "Flow"),
+             ("velocity", QVariant.Double, "Velocity"),
+             ("headloss_r", QVariant.Double, "Headloss"),
+             ("gradient", QVariant.Double, "Gradient"),
+             ("status_r", QVariant.Int, "Status")])
+        id_field = _field_map(layer, LINK_ALIASES).get("id")
+        values = {}
+        for l in net.links:
+            length = max(l.length, 1e-9)
+            hl = abs(l.headloss)
+            values[l.id] = {
+                "flow": l.flow * u.flow,
+                "velocity": self._velocity(l) * u.velocity,
+                "headloss_r": hl * u.headloss,
+                "gradient": (hl / length) if l.is_pipe else 0.0,
+                "status_r": 1 if l.status == C.EN_OPEN else 0,
+            }
+        self._apply(layer, id_field, values)
+        layer.updateFields()
         return True
 
     @staticmethod

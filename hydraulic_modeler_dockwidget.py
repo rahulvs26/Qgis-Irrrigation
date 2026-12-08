@@ -40,11 +40,12 @@ from .core import validate as VAL
 from .core.sectors import (classify_sectors, sector_summary,
                            SECTOR_DESCRIPTIONS)
 from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
-                           SETTINGS_FILE, ProjectError, recent_projects,
+                           SETTINGS_FILE, LAYER_MODE_SET, NODE_ROLES,
+                           LINK_ROLES, ProjectError, recent_projects,
                            remember_project)
 from .core.qgis_io import ModelIO
 from .element_dialog import ElementDialog
-from .core.theming import theme_results as apply_theme
+from .core.theming import theme_results as apply_theme, apply_graduated
 
 FORM_CLASS, _ = uic.loadUiType(
     os.path.join(
@@ -210,6 +211,18 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             return None
         return QgsProject.instance().mapLayer(layer_id)
 
+    def _node_layer(self):
+        layer = self._selected_layer(self.nodeLayerCombo)
+        if layer is None and self.project is not None:
+            return self.project.layers.get("junctions")
+        return layer
+
+    def _link_layer(self):
+        layer = self._selected_layer(self.linkLayerCombo)
+        if layer is None and self.project is not None:
+            return self.project.layers.get("pipes")
+        return layer
+
     def _report_exception(self, exc):
         if isinstance(exc, EpanetError):
             self._log("EPANET error %s: %s" % (exc.code, exc.message),
@@ -287,12 +300,17 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         data_format = self.formatCombo.currentData()
         crs = (self.crsEdit.text().strip()
                or QgsProject.instance().crs().authid() or "EPSG:32644")
+        layer_mode = (LAYER_MODE_SET if self.layerSetCheck.isChecked()
+                      else "compact")
         try:
             project = HydraulicProject(
                 directory, name, data_format, crs=crs,
                 flow_units=self.flowUnitsCombo.currentData(),
-                headloss=self.headlossCombo.currentData())
-            node_layer, link_layer = project.create()
+                headloss=self.headlossCombo.currentData(),
+                layer_mode=layer_mode)
+            created = project.create()
+            node_layer = created[0] if created else None
+            link_layer = created[1] if created and len(created) > 1 else None
         except ProjectError as exc:
             self._log(str(exc), error=True)
             return False
@@ -300,11 +318,12 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
 
-        self.project = project
         self._adopt_project(project)
         self.refresh_layers()
-        self._select_layer(self.nodeLayerCombo, node_layer.id())
-        self._select_layer(self.linkLayerCombo, link_layer.id())
+        if node_layer is not None:
+            self._select_layer(self.nodeLayerCombo, node_layer.id())
+        if link_layer is not None:
+            self._select_layer(self.linkLayerCombo, link_layer.id())
 
         qgis_path = project.qgis_project_path()
         if QgsProject.instance().write(qgis_path):
@@ -394,6 +413,10 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.writeButton.setEnabled(False)
         self.themeButton.setEnabled(False)
         self._reset_periods()
+        is_set = project.layer_mode == LAYER_MODE_SET
+        self.layerSetCheck.setChecked(is_set)
+        self.nodeLayerCombo.setEnabled(not is_set)
+        self.linkLayerCombo.setEnabled(not is_set)
         remember_project(project.directory)
         self.refresh_recent()
 
@@ -524,7 +547,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
 
     def edit_demands(self, show=True):
         """Open the demand manager for the selected nodes layer."""
-        node_layer = self._selected_layer(self.nodeLayerCombo)
+        node_layer = self._node_layer()
         if node_layer is None:
             self._log("Select a nodes layer first.", error=True)
             return False
@@ -627,21 +650,28 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
     # model loading
     # ------------------------------------------------------------------
     def load_from_layers(self):
-        node_layer = self._selected_layer(self.nodeLayerCombo)
-        link_layer = self._selected_layer(self.linkLayerCombo)
-        if node_layer is None:
+        node_layer = self._node_layer()
+        link_layer = self._link_layer()
+        layer_set = (self.project is not None
+                     and self.project.layer_mode == LAYER_MODE_SET
+                     and self.project.layers)
+        if node_layer is None and not layer_set:
             self._log("Select a nodes layer first.", error=True)
             return False
         try:
             duration = int(round(self.durationSpin.value() * 3600))
-            self.net = self.model_io.from_layers(
-                node_layer, link_layer,
-                flow_units=self.flowUnitsCombo.currentData(),
-                headloss=self.headlossCombo.currentData(),
-                duration=duration)
-            # patterns, curves, controls and options saved with the project
-            if self.project is not None:
-                self.project.apply_components(self.net)
+            if layer_set:
+                self.net = self.project.model(duration=duration)
+            else:
+                self.net = self.model_io.from_layers(
+                    node_layer, link_layer,
+                    flow_units=self.flowUnitsCombo.currentData(),
+                    headloss=self.headlossCombo.currentData(),
+                    duration=duration)
+                # patterns, curves, controls and options saved with the
+                # project
+                if self.project is not None:
+                    self.project.apply_components(self.net)
         except Exception as exc:
             self._report_exception(exc)
             return False
@@ -865,8 +895,18 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         if self.net is None or self.solver is None:
             self._log("Run the analysis before writing results.", error=True)
             return False
-        node_layer = self._selected_layer(self.nodeLayerCombo)
-        link_layer = self._selected_layer(self.linkLayerCombo)
+        if (self.project is not None
+                and self.project.layer_mode == LAYER_MODE_SET):
+            try:
+                self.project.write_results(self.net)
+            except Exception as exc:
+                self._report_exception(exc)
+                return False
+            self._log("Results written to the project layers.")
+            self.themeButton.setEnabled(True)
+            return True
+        node_layer = self._node_layer()
+        link_layer = self._link_layer()
         if node_layer is None:
             self._log("Select the nodes layer to receive results.",
                       error=True)
@@ -881,8 +921,23 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         return True
 
     def theme_results(self):
-        node_layer = self._selected_layer(self.nodeLayerCombo)
-        link_layer = self._selected_layer(self.linkLayerCombo)
+        if (self.project is not None
+                and self.project.layer_mode == LAYER_MODE_SET
+                and self.project.layers):
+            messages = []
+            try:
+                for role, layer in self.project.layers.items():
+                    field = "pressure" if role in NODE_ROLES else "velocity"
+                    _ok, message = apply_graduated(layer, field)
+                    messages.append(message)
+            except Exception as exc:
+                self._report_exception(exc)
+                return False
+            for message in messages:
+                self._log(message)
+            return True
+        node_layer = self._node_layer()
+        link_layer = self._link_layer()
         if node_layer is None:
             self._log("Select the nodes layer to theme.", error=True)
             return False

@@ -6,9 +6,21 @@ the dock widget, never by the engine itself.
 """
 
 from qgis.core import (QgsGradientColorRamp, QgsGraduatedSymbolRenderer,
-                       QgsLineSymbol, QgsMarkerSymbol, QgsStyle,
-                       QgsWkbTypes)
+                       QgsLineSymbol, QgsMarkerSymbol,
+                       QgsSingleSymbolRenderer, QgsStyle, QgsTextFormat,
+                       QgsVectorLayerSimpleLabeling, QgsWkbTypes,
+                       QgsPalLayerSettings)
 from qgis.PyQt.QtGui import QColor
+
+# Default look of each layer of a project layer set.
+ELEMENT_STYLES = {
+    "junctions": {"marker": "circle", "color": "#1f78b4", "size": "2.6"},
+    "reservoirs": {"marker": "triangle", "color": "#33a02c", "size": "3.6"},
+    "tanks": {"marker": "square", "color": "#ff7f00", "size": "3.6"},
+    "pipes": {"color": "#555555", "width": "0.5"},
+    "pumps": {"color": "#6a3d9a", "width": "0.9"},
+    "valves": {"color": "#e31a1c", "width": "0.9"},
+}
 
 # Result field written by ModelIO.write_results, with a sensible default
 # colour ramp for each.
@@ -111,3 +123,36 @@ def _first_existing(layer, candidates):
         if layer.fields().indexFromName(name) >= 0:
             return name
     return None
+
+
+def apply_element_style(layer, role, label_field="id"):
+    """Give a project layer the style of its element type."""
+    style = ELEMENT_STYLES.get(role)
+    if layer is None or style is None:
+        return False
+    if "marker" in style:
+        symbol = QgsMarkerSymbol.createSimple({
+            "name": style["marker"],
+            "color": style["color"],
+            "size": style["size"],
+            "outline_color": "#222222",
+        })
+    else:
+        symbol = QgsLineSymbol.createSimple({
+            "color": style["color"],
+            "width": style["width"],
+        })
+    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    if label_field and layer.fields().indexFromName(label_field) >= 0:
+        try:
+            settings = QgsPalLayerSettings()
+            settings.fieldName = label_field
+            text_format = QgsTextFormat()
+            text_format.setSize(8)
+            settings.setFormat(text_format)
+            layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+            layer.setLabelsEnabled(True)
+        except Exception:
+            pass
+    layer.triggerRepaint()
+    return True

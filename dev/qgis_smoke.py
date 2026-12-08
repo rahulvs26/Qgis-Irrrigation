@@ -53,7 +53,10 @@ from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
 from hydraulic_modeler.core.units import FLOW_FACTORS             # noqa: E402
 from hydraulic_modeler.core.qgis_io import ModelIO                # noqa: E402
 from hydraulic_modeler.core.project import (HydraulicProject,       # noqa: E402
-                                            recent_projects, SETTINGS_ENV)
+                                            recent_projects, SETTINGS_ENV,
+                                            LAYER_MODE_SET, NODE_ROLES,
+                                            LINK_ROLES)
+from hydraulic_modeler.core.solver import HydraulicSolver          # noqa: E402
 
 
 def test_project_creation():
@@ -664,6 +667,143 @@ def test_scenarios():
         shutil.rmtree(base, ignore_errors=True)
 
 
+def test_layer_set():
+    print("Per-element layer set")
+    base = os.path.join(HERE, "_tmp_layerset")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    previous_settings = os.environ.get(SETTINGS_ENV)
+    os.environ[SETTINGS_ENV] = os.path.join(base, "state.json")
+    try:
+        project = HydraulicProject(base, "grid", "gpkg", crs="EPSG:32644",
+                                   flow_units=C.EN_LPS, headloss=C.EN_HW,
+                                   layer_mode=LAYER_MODE_SET)
+        layers = project.create(add_to_qgis=False)
+        check("six element layers", len(layers) == 6, len(layers))
+        check("layer roles", set(project.layers) == set(NODE_ROLES + LINK_ROLES),
+              list(project.layers))
+        check("layer names",
+              [l.name() for l in layers] ==
+              ["junctions", "reservoirs", "tanks", "pipes", "pumps", "valves"],
+              [l.name() for l in layers])
+
+        # draw a grid: 3 x 4 junctions, a reservoir and a tank
+        points = {}
+        for row in range(3):
+            for col in range(4):
+                name = "J%d" % (row * 4 + col + 1)
+                points[name] = (100.0 * col, 100.0 * row)
+        points["R1"] = (-100.0, 0.0)
+        points["T1"] = (400.0, 0.0)
+
+        junctions = project.layers["junctions"]
+        provider = junctions.dataProvider()
+        for name, (x, y) in points.items():
+            if not name.startswith("J"):
+                continue
+            feature = QgsFeature(junctions.fields())
+            feature["id"] = name
+            feature["elevation"] = 100.0 - y / 100.0 - x / 200.0
+            feature["demand"] = 5.0
+            feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            provider.addFeature(feature)
+
+        reservoirs = project.layers["reservoirs"]
+        feature = QgsFeature(reservoirs.fields())
+        feature["id"] = "R1"
+        feature["elevation"] = 120.0
+        feature.setGeometry(QgsGeometry.fromPointXY(
+            QgsPointXY(*points["R1"])))
+        reservoirs.dataProvider().addFeature(feature)
+
+        tanks = project.layers["tanks"]
+        feature = QgsFeature(tanks.fields())
+        feature["id"] = "T1"
+        feature["elevation"] = 80.0
+        feature["init_level"] = 10.0
+        feature["min_level"] = 0.0
+        feature["max_level"] = 20.0
+        feature["diameter"] = 15.0
+        feature.setGeometry(QgsGeometry.fromPointXY(
+            QgsPointXY(*points["T1"])))
+        tanks.dataProvider().addFeature(feature)
+
+        pairs = []
+        for row in range(3):
+            for col in range(4):
+                name = "J%d" % (row * 4 + col + 1)
+                if col < 3:
+                    pairs.append((name, "J%d" % (row * 4 + col + 2)))
+                if row < 2:
+                    pairs.append((name, "J%d" % ((row + 1) * 4 + col + 1)))
+        pairs.append(("R1", "J1"))
+        pairs.append(("J12", "T1"))
+
+        pipes = project.layers["pipes"]
+        provider = pipes.dataProvider()
+        for index, (a, b) in enumerate(pairs):
+            feature = QgsFeature(pipes.fields())
+            feature["id"] = "P%d" % (index + 1)
+            feature["from_node"] = a
+            feature["to_node"] = b
+            feature["length"] = 100.0
+            feature["diameter"] = 300.0
+            feature["roughness"] = 120.0
+            feature.setGeometry(QgsGeometry.fromPolylineXY(
+                [QgsPointXY(*points[a]), QgsPointXY(*points[b])]))
+            provider.addFeature(feature)
+
+        net = project.model()
+        check("nodes read", net.node_count == 14, net.node_count)
+        check("links read", net.link_count == len(pairs), net.link_count)
+        check("reservoir type", net.get_node("R1").is_reservoir)
+        check("tank type", net.get_node("T1").is_tank)
+        check("tank level read",
+              abs(net.get_node("T1").tank_level - 10.0 / 0.3048) < 1e-6,
+              net.get_node("T1").tank_level)
+        check("elevation converted",
+              abs(net.get_node("J1").elev - 100.0 / 0.3048) < 1e-6,
+              net.get_node("J1").elev)
+
+        solver = HydraulicSolver(net)
+        solver.solve()
+        import math as _math
+        heads = [n.head for n in net.nodes]
+        check("solution finite", all(_math.isfinite(h) for h in heads))
+        check("pressure positive",
+              all(n.pressure_head > 0 for n in net.nodes if n.is_junction),
+              [n.pressure_head for n in net.nodes if n.is_junction][:4])
+
+        check("write results", project.write_results(net))
+        for role in NODE_ROLES:
+            layer = project.layers[role]
+            check("%s has pressure" % role,
+                  layer.fields().indexFromName("pressure") >= 0,
+                  [f.name() for f in layer.fields()])
+        for role in LINK_ROLES:
+            layer = project.layers[role]
+            check("%s has flow" % role,
+                  layer.fields().indexFromName("flow") >= 0,
+                  [f.name() for f in layer.fields()])
+
+        # exported INP keeps every element
+        exported = os.path.join(base, "grid.inp")
+        project.export_inp(path=exported)
+        exported_net = read_inp(exported)
+        check("exported nodes", exported_net.node_count == 14,
+              exported_net.node_count)
+        check("exported links", exported_net.link_count == len(pairs),
+              exported_net.link_count)
+    finally:
+        QgsProject.instance().removeAllMapLayers()
+        gc.collect()
+        shutil.rmtree(base, ignore_errors=True)
+        if previous_settings is None:
+            os.environ.pop(SETTINGS_ENV, None)
+        else:
+            os.environ[SETTINGS_ENV] = previous_settings
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -674,6 +814,7 @@ def main():
     test_control_dialog()
     test_demand_dialog()
     test_scenarios()
+    test_layer_set()
     app.exitQgis()
     print()
     if FAILS:

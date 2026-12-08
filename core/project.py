@@ -17,6 +17,7 @@ from qgis.PyQt.QtCore import QVariant
 
 from . import constants as C
 from .model import Control, Curve, Pattern
+from .theming import apply_element_style
 
 NODE_FIELDS = (
     ("id", QVariant.String),
@@ -48,6 +49,56 @@ FORMATS = {
     "geojson": {"label": "GeoJSON (.geojson)", "driver": "GeoJSON",
                 "ext": ".geojson"},
 }
+
+# One layer per EPANET element type: the layout QGISRed uses, so that each
+# element kind can be drawn, styled and edited on its own.
+JUNCTION_FIELDS = (
+    ("id", QVariant.String), ("elevation", QVariant.Double),
+    ("demand", QVariant.Double), ("pattern", QVariant.String),
+    ("emitter", QVariant.Double),
+)
+RESERVOIR_FIELDS = (
+    ("id", QVariant.String), ("elevation", QVariant.Double),
+    ("pattern", QVariant.String),
+)
+TANK_FIELDS = (
+    ("id", QVariant.String), ("elevation", QVariant.Double),
+    ("init_level", QVariant.Double), ("min_level", QVariant.Double),
+    ("max_level", QVariant.Double), ("diameter", QVariant.Double),
+    ("min_volume", QVariant.Double), ("pattern", QVariant.String),
+)
+PIPE_FIELDS = (
+    ("id", QVariant.String), ("from_node", QVariant.String),
+    ("to_node", QVariant.String), ("length", QVariant.Double),
+    ("diameter", QVariant.Double), ("roughness", QVariant.Double),
+    ("minorloss", QVariant.Double), ("status", QVariant.String),
+)
+PUMP_FIELDS = (
+    ("id", QVariant.String), ("from_node", QVariant.String),
+    ("to_node", QVariant.String), ("curve", QVariant.String),
+    ("speed", QVariant.Double), ("status", QVariant.String),
+)
+VALVE_FIELDS = (
+    ("id", QVariant.String), ("from_node", QVariant.String),
+    ("to_node", QVariant.String), ("type", QVariant.String),
+    ("diameter", QVariant.Double), ("setting", QVariant.Double),
+    ("minorloss", QVariant.Double), ("status", QVariant.String),
+)
+
+LAYER_SET = (
+    ("junctions", "Point", JUNCTION_FIELDS),
+    ("reservoirs", "Point", RESERVOIR_FIELDS),
+    ("tanks", "Point", TANK_FIELDS),
+    ("pipes", "LineString", PIPE_FIELDS),
+    ("pumps", "LineString", PUMP_FIELDS),
+    ("valves", "LineString", VALVE_FIELDS),
+)
+
+NODE_ROLES = ("junctions", "reservoirs", "tanks")
+LINK_ROLES = ("pipes", "pumps", "valves")
+
+LAYER_MODE_SET = "set"          # one layer per element type
+LAYER_MODE_COMPACT = "compact"  # one nodes layer plus one links layer
 
 DEFAULT_FORMAT = "gpkg"
 SETTINGS_FILE = "project.json"
@@ -150,15 +201,18 @@ class HydraulicProject(object):
     """A hydraulic model stored in a directory."""
 
     def __init__(self, directory, name, data_format=DEFAULT_FORMAT,
-                 crs="EPSG:32644", flow_units=None, headloss=None):
+                 crs="EPSG:32644", flow_units=None, headloss=None,
+                 layer_mode=LAYER_MODE_COMPACT):
         self.directory = os.path.abspath(directory)
         self.name = name.strip()
         self.data_format = (data_format or DEFAULT_FORMAT).lower()
         self.crs = crs or "EPSG:32644"
         self.flow_units = flow_units
         self.headloss = headloss
+        self.layer_mode = layer_mode or LAYER_MODE_COMPACT
         self.node_layer = None
         self.link_layer = None
+        self.layers = {}
         # non-spatial model data, persisted in project.json
         self.patterns = []
         self.curves = []
@@ -208,6 +262,8 @@ class HydraulicProject(object):
 
     def create(self, add_to_qgis=True):
         """Create the directory, layers and settings; returns the layers."""
+        if self.layer_mode == LAYER_MODE_SET:
+            return self.create_layer_set(add_to_qgis)
         try:
             os.makedirs(self.directory, exist_ok=True)
         except OSError as exc:
@@ -236,6 +292,8 @@ class HydraulicProject(object):
         if not os.path.isdir(self.directory):
             raise ProjectError(
                 "The project directory does not exist: %s" % self.directory)
+        if self.layer_mode == LAYER_MODE_SET:
+            return self.open_layer_set(add_to_qgis)
         node_layer = _load_layer(self.layer_uri("nodes"), "nodes")
         link_layer = _load_layer(self.layer_uri("links"), "links")
         if not node_layer.isValid() or not link_layer.isValid():
@@ -258,15 +316,24 @@ class HydraulicProject(object):
         """Build a Network from the layers plus the stored components."""
         from .qgis_io import ModelIO
 
-        if self.node_layer is None or self.link_layer is None:
-            raise ProjectError("The project layers are not loaded.")
-        net = ModelIO().from_layers(
-            self.node_layer, self.link_layer,
-            flow_units=(self.flow_units if self.flow_units is not None
-                        else C.EN_GPM),
-            headloss=(self.headloss if self.headloss is not None
-                      else C.EN_HW),
-            duration=duration, hyd_step=hyd_step)
+        io = ModelIO()
+        flow_units = (self.flow_units if self.flow_units is not None
+                      else C.EN_GPM)
+        headloss = (self.headloss if self.headloss is not None
+                    else C.EN_HW)
+        if self.layer_mode == LAYER_MODE_SET:
+            if not self.layers:
+                raise ProjectError("The project layers are not loaded.")
+            net = io.from_layer_set(
+                self.layers, flow_units=flow_units, headloss=headloss,
+                duration=duration, hyd_step=hyd_step)
+        else:
+            if self.node_layer is None or self.link_layer is None:
+                raise ProjectError("The project layers are not loaded.")
+            net = io.from_layers(
+                self.node_layer, self.link_layer,
+                flow_units=flow_units, headloss=headloss,
+                duration=duration, hyd_step=hyd_step)
         self.apply_components(net)
         return net
 
@@ -315,6 +382,11 @@ class HydraulicProject(object):
         from .inp import read_inp
         from .units import Units
 
+        if self.layer_mode == LAYER_MODE_SET:
+            raise ProjectError(
+                "Importing an INP into a one-layer-per-element project is "
+                "not supported yet; use a compact project (one nodes layer "
+                "and one links layer) to import one.")
         net = read_inp(inp_path)
         units = Units(net.options.flow_units)
         self.flow_units = net.options.flow_units
@@ -378,14 +450,60 @@ class HydraulicProject(object):
     def export_inp(self, path=None, duration=0, hyd_step=3600):
         """Write the project layers to an EPANET INP file."""
         from .inp import write_inp
-        from .qgis_io import ModelIO
 
-        if self.node_layer is None or self.link_layer is None:
-            raise ProjectError("The project layers are not loaded.")
         path = path or os.path.join(self.directory, self.name + ".inp")
         net = self.model(duration=duration, hyd_step=hyd_step)
         write_inp(net, path)
         return path
+
+    def create_layer_set(self, add_to_qgis=True):
+        """Create the project directory and one layer per element type."""
+        try:
+            os.makedirs(self.directory, exist_ok=True)
+        except OSError as exc:
+            raise ProjectError(
+                "Cannot create the directory '%s': %s"
+                % (self.directory, exc))
+        driver = self.format_info["driver"]
+        for index, (role, geometry, fields) in enumerate(LAYER_SET):
+            memory = _empty_layer(role, geometry, fields, self.crs)
+            if self.data_format == "gpkg":
+                _write_layer(memory, self.data_path(), driver, role,
+                             overwrite=(index == 0))
+            else:
+                _write_layer(memory, self.data_path(role), driver, role,
+                             overwrite=True)
+        self.save_settings()
+        layers = self.open_layer_set(add_to_qgis)
+        for role, layer in self.layers.items():
+            apply_element_style(layer, role)
+        return layers
+
+    def open_layer_set(self, add_to_qgis=True):
+        """Load one layer per element type; returns them in LAYER_SET order."""
+        self.layers = {}
+        loaded = []
+        for role, _geometry, fields in LAYER_SET:
+            layer = _load_layer(self.layer_uri(role), role)
+            if not layer.isValid():
+                raise ProjectError(
+                    "The '%s' layer could not be loaded from %s."
+                    % (role, self.directory))
+            _ensure_fields(layer, fields)
+            self.layers[role] = layer
+            loaded.append(layer)
+            if add_to_qgis:
+                QgsProject.instance().addMapLayer(layer)
+        return loaded
+
+    def write_results(self, net):
+        """Write the analysis results into the project layers."""
+        from .qgis_io import ModelIO
+        io = ModelIO()
+        if self.layer_mode == LAYER_MODE_SET:
+            return io.write_results_set(net, self.layers, NODE_ROLES,
+                                        LINK_ROLES)
+        return io.write_results(net, self.node_layer, self.link_layer)
 
     def backup(self, zip_path=None):
         """Write every project file into a ZIP; returns its path."""
@@ -440,6 +558,7 @@ class HydraulicProject(object):
             "crs": self.crs,
             "flow_units": self.flow_units,
             "headloss": self.headloss,
+            "layer_mode": self.layer_mode,
         }
         data.update(self.component_data())
         if self.scenarios:
@@ -534,7 +653,8 @@ class HydraulicProject(object):
         project = cls(directory, data.get("name", "project"),
                       data.get("format", DEFAULT_FORMAT),
                       data.get("crs", "EPSG:32644"),
-                      data.get("flow_units"), data.get("headloss"))
+                      data.get("flow_units"), data.get("headloss"),
+                      data.get("layer_mode", LAYER_MODE_COMPACT))
         project.load_component_data(data)
         project.scenarios = dict(data.get("scenarios", {}))
         return project
