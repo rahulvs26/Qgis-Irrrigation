@@ -74,6 +74,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("exportInpButton", "mActionFileSave.svg"),
         ("patternCurveButton", "mActionEditTable.svg"),
         ("controlButton", "mActionOpenTable.svg"),
+        ("scenarioButton", "mActionFileSave.svg"),
         ("editElementButton", "mActionCalculateField.svg"),
         ("demandButton", "mActionNewAttribute.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
@@ -148,6 +149,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.exportInpButton, self.export_inp),
                 (self.patternCurveButton, self.edit_patterns_curves),
                 (self.controlButton, self.edit_controls),
+                (self.scenarioButton, self.manage_scenarios),
                 (self.editElementButton, self.edit_element),
                 (self.demandButton, self.edit_demands),
                 (self.crsButton, self.choose_crs),
@@ -474,6 +476,46 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         related = [self._selected_layer(self.nodeLayerCombo),
                    self._selected_layer(self.linkLayerCombo)]
         dialog = ElementDialog(layer, fid, related_layers=related, parent=self)
+        if show:
+            dialog.exec_()
+        return True
+
+    def manage_scenarios(self, show=True):
+        """Open the scenario manager for the current project."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        from .scenario_dialog import ScenarioDialog
+        node_layer = self._selected_layer(self.nodeLayerCombo)
+        link_layer = self._selected_layer(self.linkLayerCombo)
+
+        def save(name):
+            self.project.scenarios[name] = self.project.capture_scenario(
+                node_layer, link_layer)
+            self.project.save_settings()
+            return "Saved scenario '%s'." % name
+
+        def apply(name):
+            data = self.project.scenarios.get(name)
+            if data is None:
+                return "No scenario called '%s'." % name
+            try:
+                self.project.apply_scenario(data, node_layer, link_layer)
+                self.project.save_settings()
+            except Exception as exc:
+                self._report_exception(exc)
+                return "Could not apply '%s'." % name
+            self.net = None
+            return "Applied scenario '%s'." % name
+
+        def delete(name):
+            if name in self.project.scenarios:
+                del self.project.scenarios[name]
+                self.project.save_settings()
+            return "Deleted scenario '%s'." % name
+
+        dialog = ScenarioDialog(list(self.project.scenarios), save, apply,
+                                delete, self)
         if show:
             dialog.exec_()
         return True

@@ -164,6 +164,8 @@ class HydraulicProject(object):
         self.curves = []
         self.controls = []
         self.options = {}
+        # named snapshots of the model parameters
+        self.scenarios = {}
         if self.data_format not in FORMATS:
             raise ProjectError("Unknown data format '%s'." % data_format)
         if not self.name:
@@ -439,6 +441,14 @@ class HydraulicProject(object):
             "flow_units": self.flow_units,
             "headloss": self.headloss,
         }
+        data.update(self.component_data())
+        if self.scenarios:
+            data["scenarios"] = self.scenarios
+        return data
+
+    def component_data(self):
+        """The non-spatial model data as plain JSON-ready values."""
+        data = {}
         if self.patterns:
             data["patterns"] = [
                 {"id": p.id, "factors": [float(v) for v in p.factors]}
@@ -453,6 +463,58 @@ class HydraulicProject(object):
         if self.options:
             data["options"] = dict(self.options)
         return data
+
+    def load_component_data(self, data):
+        """Replace the components with :meth:`component_data` output."""
+        self.patterns = []
+        for entry in data.get("patterns", []):
+            pattern = Pattern(entry["id"])
+            pattern.factors = [float(v) for v in entry.get("factors", [])]
+            self.patterns.append(pattern)
+        self.curves = []
+        for entry in data.get("curves", []):
+            curve = Curve(entry["id"],
+                          ctype=entry.get("type", C.EN_POWER_FUNC))
+            curve.points = [(float(x), float(y))
+                            for x, y in entry.get("points", [])]
+            self.curves.append(curve)
+        self.controls = [_control_from_dict(entry)
+                         for entry in data.get("controls", [])]
+        self.options = dict(data.get("options", {}))
+        return self
+
+    # ------------------------------------------------------------------
+    def capture_scenario(self, node_layer=None, link_layer=None):
+        """Snapshot the current parameters as plain data."""
+        from .qgis_io import ModelIO
+        io = ModelIO()
+        data = self.component_data()
+        data["flow_headloss"] = [self.flow_units, self.headloss]
+        if node_layer is not None:
+            data["node_demands"] = {
+                node_id: [demand, pattern]
+                for node_id, demand, pattern
+                in io.node_demands(node_layer)}
+        if link_layer is not None:
+            data["link_properties"] = io.link_properties(link_layer)
+        return data
+
+    def apply_scenario(self, data, node_layer=None, link_layer=None):
+        """Restore a snapshot made by :meth:`capture_scenario`."""
+        from .qgis_io import ModelIO
+        io = ModelIO()
+        self.load_component_data(data)
+        units = data.get("flow_headloss")
+        if units:
+            self.flow_units, self.headloss = units[0], units[1]
+        if node_layer is not None and data.get("node_demands"):
+            io.write_demands(
+                node_layer,
+                {key: tuple(value)
+                 for key, value in data["node_demands"].items()})
+        if link_layer is not None and data.get("link_properties"):
+            io.write_link_properties(link_layer, data["link_properties"])
+        return self
 
     def save_settings(self):
         with open(self.settings_path(), "w", encoding="utf-8") as fh:
@@ -473,19 +535,8 @@ class HydraulicProject(object):
                       data.get("format", DEFAULT_FORMAT),
                       data.get("crs", "EPSG:32644"),
                       data.get("flow_units"), data.get("headloss"))
-        for entry in data.get("patterns", []):
-            pattern = Pattern(entry["id"])
-            pattern.factors = [float(v) for v in entry.get("factors", [])]
-            project.patterns.append(pattern)
-        for entry in data.get("curves", []):
-            curve = Curve(entry["id"], ctype=entry.get("type",
-                                                      C.EN_POWER_FUNC))
-            curve.points = [(float(x), float(y))
-                            for x, y in entry.get("points", [])]
-            project.curves.append(curve)
-        for entry in data.get("controls", []):
-            project.controls.append(_control_from_dict(entry))
-        project.options = dict(data.get("options", {}))
+        project.load_component_data(data)
+        project.scenarios = dict(data.get("scenarios", {}))
         return project
 
     def __repr__(self):

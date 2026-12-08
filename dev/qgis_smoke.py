@@ -571,6 +571,96 @@ def test_demand_dialog():
     check("demand written", written["A"] == 42.0, written)
 
 
+def test_scenarios():
+    print("Scenario manager")
+    from hydraulic_modeler.scenario_dialog import ScenarioDialog
+
+    base = os.path.join(HERE, "_tmp_scenario")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    try:
+        project = HydraulicProject(base, "scen", "gpkg", crs="EPSG:32644")
+        node_layer, link_layer = project.create(add_to_qgis=False)
+        node_feature = QgsFeature(node_layer.fields())
+        node_feature["id"] = "A"
+        node_feature["demand"] = 0.0
+        node_feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(0, 0)))
+        node_layer.dataProvider().addFeature(node_feature)
+        link_feature = QgsFeature(link_layer.fields())
+        link_feature["id"] = "L1"
+        link_feature["from_node"] = "A"
+        link_feature["to_node"] = "A"
+        link_feature["roughness"] = 120.0
+        link_feature.setGeometry(QgsGeometry.fromPolylineXY(
+            [QgsPointXY(0, 0), QgsPointXY(10, 0)]))
+        link_layer.dataProvider().addFeature(link_feature)
+        project.patterns = []
+        from hydraulic_modeler.core.model import Pattern
+        pattern = Pattern("PAT")
+        pattern.factors = [1.0, 2.0]
+        project.patterns.append(pattern)
+        project.save_settings()
+
+        # a node demand and a pipe roughness to snapshot
+        io = ModelIO()
+        io.write_demands(node_layer, {"A": (11.0, "PAT")})
+        roughness_index = link_layer.fields().indexFromName("roughness")
+        link_layer.dataProvider().changeAttributeValues(
+            {1: {roughness_index: 99.0}})
+
+        scenario = project.capture_scenario(node_layer, link_layer)
+        check("captured demands", scenario["node_demands"]["A"] == [11.0, "PAT"],
+              scenario.get("node_demands"))
+        check("captured patterns", len(scenario["patterns"]) == 1,
+              scenario.get("patterns"))
+        check("captured links", len(scenario["link_properties"]) == 1,
+              scenario.get("link_properties"))
+
+        # change everything, then restore the scenario
+        io.write_demands(node_layer, {"A": (1.0, "")})
+        link_layer.dataProvider().changeAttributeValues(
+            {1: {roughness_index: 130.0}})
+        project.patterns = []
+        project.scenarios["Base"] = scenario
+        project.save_settings()
+
+        reloaded = HydraulicProject.load(base)
+        check("scenario persisted", "Base" in reloaded.scenarios,
+              list(reloaded.scenarios))
+        reloaded.apply_scenario(reloaded.scenarios["Base"], node_layer,
+                                link_layer)
+        restored = {f["id"]: f["demand"] for f in node_layer.getFeatures()}
+        check("demand restored", restored["A"] == 11.0, restored)
+        check("roughness restored",
+              link_layer.getFeature(1)["roughness"] == 99.0,
+              link_layer.getFeature(1)["roughness"])
+        check("pattern restored", len(reloaded.patterns) == 1,
+              reloaded.patterns)
+
+        # the dialog drives the callbacks
+        calls = []
+        dialog = ScenarioDialog(
+            ["Base"],
+            on_save=lambda name: calls.append(("save", name)) or "saved",
+            on_apply=lambda name: calls.append(("apply", name)) or "applied",
+            on_delete=lambda name: calls.append(("delete", name)) or "deleted")
+        check("dialog lists scenarios", dialog.nameList.count() == 1,
+              dialog.nameList.count())
+        dialog.nameList.setCurrentRow(0)
+        check("dialog apply", dialog.apply_selected())
+        check("apply callback", calls[-1] == ("apply", "Base"), calls)
+        check("dialog delete", dialog.delete_selected())
+        check("delete callback", calls[-1] == ("delete", "Base"), calls)
+        check("list updated", dialog.nameList.count() == 0,
+              dialog.nameList.count())
+        check("status shown", bool(dialog.statusLabel.text()),
+              dialog.statusLabel.text())
+    finally:
+        QgsProject.instance().removeAllMapLayers()
+        gc.collect()
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -580,6 +670,7 @@ def main():
     test_element_dialog()
     test_control_dialog()
     test_demand_dialog()
+    test_scenarios()
     app.exitQgis()
     print()
     if FAILS:

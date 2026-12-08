@@ -134,6 +134,13 @@
            </property>
           </widget>
          </item>
+         <item>
+          <widget class="QPushButton" name="scenarioButton">
+           <property name="text">
+            <string>Scenarios...</string>
+           </property>
+          </widget>
+         </item>
         </layout>
        </item>
       </layout>

@@ -48,6 +48,9 @@ LINK_ALIASES = {
     "setting": ("setting", "speed", "valve_setting"),
 }
 
+# Link fields worth storing in a scenario.
+LINK_PROPERTIES = ("roughness", "diameter", "status", "setting")
+
 NODE_TYPE_WORDS = {
     "junction": C.EN_JUNCTION,
     "j": C.EN_JUNCTION,
@@ -93,6 +96,13 @@ def _raw(feature, field_name):
     if not field_name:
         return None
     value = feature[field_name]
+    if hasattr(value, "value"):          # PyQt may hand back a QVariant
+        if hasattr(value, "isNull") and value.isNull():
+            return None
+        unwrapped = value.value()
+        if unwrapped is value:          # a NULL variant unwraps to itself
+            return None
+        value = unwrapped
     if value is None:
         return None
     if isinstance(value, str):
@@ -363,6 +373,54 @@ class ModelIO(object):
         ok = node_layer.dataProvider().changeAttributeValues(updates)
         if ok:
             node_layer.triggerRepaint()
+        return bool(ok)
+
+    def link_properties(self, link_layer):
+        """``{link id: {property: value}}`` for the storable link fields."""
+        fields = _field_map(link_layer, LINK_ALIASES)
+        id_field = fields.get("id")
+        if not id_field:
+            return {}
+        wanted = [(name, fields[name]) for name in LINK_PROPERTIES
+                  if name in fields]
+        result = {}
+        for feat in link_layer.getFeatures():
+            lid = _raw(feat, id_field)
+            if lid is None:
+                continue
+            result[str(lid).strip()] = {
+                name: _raw(feat, field_name) for name, field_name in wanted}
+        return result
+
+    def write_link_properties(self, link_layer, data):
+        """Write back values produced by :meth:`link_properties`."""
+        fields = _field_map(link_layer, LINK_ALIASES)
+        id_field = fields.get("id")
+        if not id_field:
+            return False
+        ids = {}
+        for feat in link_layer.getFeatures():
+            key = _raw(feat, id_field)
+            if key is not None:
+                ids[str(key).strip()] = feat.id()
+        updates = {}
+        for lid, values in data.items():
+            fid = ids.get(str(lid))
+            if fid is None:
+                continue
+            change = {}
+            for name, value in values.items():
+                field_name = fields.get(name)
+                if field_name is None or value is None:
+                    continue
+                change[link_layer.fields().indexFromName(field_name)] = value
+            if change:
+                updates[fid] = change
+        if not updates:
+            return False
+        ok = link_layer.dataProvider().changeAttributeValues(updates)
+        if ok:
+            link_layer.triggerRepaint()
         return bool(ok)
 
     def write_results(self, net, node_layer, link_layer=None):

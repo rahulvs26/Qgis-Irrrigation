@@ -92,6 +92,8 @@ You can also skip this and work on layers that already exist.
    nodes).
 9. **Demands...** edits the base demand and pattern of every junction, with
    CSV import and export.
+10. **Scenarios...** stores the current demands, link properties, patterns,
+    curves, controls and options under a name and restores them later.
 
 ## Validation
 
