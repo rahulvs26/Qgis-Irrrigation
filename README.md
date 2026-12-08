@@ -41,6 +41,8 @@ independent solver.
   - Before solving: unconnected or isolated nodes, no reservoir/tank,
     zero diameters, bad tank levels, dangling controls, pumps without curves
   - After solving: negative and low pressures, tanks at their limits
+  - Hydraulic sector classification (types A-D: supplied, source without
+    demand, unsupplied demand, isolated without demand)
   - Findings are grouped by severity in the Validation tab
 - **Theming**
   - One click applies graduated symbology to the result fields

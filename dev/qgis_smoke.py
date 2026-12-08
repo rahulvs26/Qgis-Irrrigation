@@ -320,6 +320,9 @@ def test_layer_io():
           (dw.net.node_count, dw.net.link_count))
     check("model validation shown",
           "Model validation" in dw.validationText.toPlainText())
+    check("sectors shown",
+          "Hydraulic sectors" in dw.validationText.toPlainText(),
+          dw.validationText.toPlainText()[-200:])
     check("run analysis", dw.run_analysis())
     check("write results", dw.write_results())
     heads = {f["id"]: f["head"] for f in nodes.getFeatures()}

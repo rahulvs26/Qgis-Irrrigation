@@ -20,6 +20,7 @@ from core import validate as VAL                       # noqa: E402
 from core.model import Network, Node, Link, Curve      # noqa: E402
 from core.solver import HydraulicSolver                 # noqa: E402
 from core.toolkit import EpanetToolkit                  # noqa: E402
+from core.sectors import classify_sectors, sector_summary  # noqa: E402
 
 FAILS = []
 
@@ -284,6 +285,45 @@ def test_validation():
           VAL.summary(results))
 
 
+def test_sectors():
+    print("Hydraulic sectors")
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    sectors = classify_sectors(net)
+    check("net2 is one sector", len(sectors) == 1, len(sectors))
+    check("net2 sector is type A", sectors[0].kind == "A", sectors[0].kind)
+    check("net2 sector holds all nodes", len(sectors[0]) == net.node_count,
+          len(sectors[0]))
+    check("summary text", sector_summary(sectors) == "1 x A",
+          sector_summary(sectors))
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    for node in net.nodes:
+        node.base_demand = 0.0
+    check("source without demand is type B",
+          classify_sectors(net)[0].kind == "B")
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    for node in net.nodes:
+        node.type = C.EN_JUNCTION
+    kinds = [s.kind for s in classify_sectors(net)]
+    check("demand without source is type C", kinds == ["C"], kinds)
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    for node in net.nodes:
+        node.type = C.EN_JUNCTION
+        node.base_demand = 0.0
+    check("no source and no demand is type D",
+          classify_sectors(net)[0].kind == "D")
+
+    net = read_inp(os.path.join(HERE, "net2.inp"))
+    net.links[0].init_status = C.EN_CLOSED
+    split = classify_sectors(net)
+    check("closing a link splits the network", len(split) > 1, len(split))
+    check("closed link is not in a sector",
+          net.links[0].id not in [lid for s in split for lid in s.link_ids],
+          [s.link_ids for s in split])
+
+
 def main():
     test_options()
     test_steady_state()
@@ -293,6 +333,7 @@ def main():
     test_tank_volume_curve()
     test_period_browser()
     test_validation()
+    test_sectors()
     print()
     if FAILS:
         print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))

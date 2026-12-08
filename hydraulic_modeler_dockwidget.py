@@ -37,6 +37,8 @@ from .core.model import EpanetError
 from .core.solver import HydraulicSolver
 from .core.units import Units, FLOW_FACTORS
 from .core import validate as VAL
+from .core.sectors import (classify_sectors, sector_summary,
+                           SECTOR_DESCRIPTIONS)
 from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
                            SETTINGS_FILE, ProjectError, recent_projects,
                            remember_project)
@@ -803,9 +805,36 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             return
         issues = VAL.validate_network(self.net)
         self._show_issues(issues, "Model validation")
+        self._show_sectors()
         errors = [i for i in issues if i.level == VAL.ERROR]
         if errors:
             self.resultsTabs.setCurrentWidget(self.validationTab)
+
+    def _show_sectors(self):
+        """Append the hydraulic sector classification to the panel."""
+        if self.net is None or not self.net.nodes:
+            return
+        sectors = classify_sectors(self.net)
+        if not sectors:
+            return
+        self.validationText.append(
+            "<b>Hydraulic sectors</b> &mdash; %s" % sector_summary(sectors))
+        lines = []
+        for sector in sectors[:20]:
+            color = "#c0392b" if sector.kind == "C" else "#2c3e50"
+            detail = ""
+            if sector.kind == "C":
+                ids = sector.node_ids
+                shown = ", ".join(ids[:8]) + (" ..." if len(ids) > 8 else "")
+                detail = " <i>(%s)</i>" % _escape(shown)
+            lines.append(
+                "<div style='color:%s'>Type %s &mdash; %s: %d nodes%s</div>"
+                % (color, sector.kind, SECTOR_DESCRIPTIONS[sector.kind],
+                   len(sector), detail))
+        if len(sectors) > 20:
+            lines.append("<div>... and %d more sectors</div>"
+                         % (len(sectors) - 20))
+        self.validationText.append("".join(lines))
 
     def _validate_results(self):
         if self.net is None:

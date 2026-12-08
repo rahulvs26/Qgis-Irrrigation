@@ -14,6 +14,7 @@ from .solver import HydraulicSolver                               # noqa: F401
 from .toolkit import EpanetToolkit                                # noqa: F401
 from .validate import (validate_network, validate_results,          # noqa: F401
                        Issue)
+from .sectors import classify_sectors, sector_summary, Sector      # noqa: F401
 
 __all__ = [
     "Network", "Node", "Link", "Pattern", "Curve", "Control",
@@ -21,4 +22,5 @@ __all__ = [
     "read_inp", "write_inp", "InpReader", "InpWriter",
     "HydraulicSolver", "EpanetToolkit",
     "validate_network", "validate_results", "Issue",
+    "classify_sectors", "sector_summary", "Sector",
 ]
