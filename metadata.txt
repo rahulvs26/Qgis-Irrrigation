@@ -1,7 +1,7 @@
 [general]
 name=Hydraulic Modeler
 qgisMinimumVersion=3.0
-description=Hydraulic analysis of water distribution and irrigation networks
+description=Hydraulic analysis and EPANET modelling of water distribution and irrigation networks
 version=0.2
 author=Rahul VS
 email=123@gmail.com
@@ -10,12 +10,13 @@ about=Builds and solves pressurised pipe networks directly inside QGIS. The
  plugin bundles a pure-Python implementation of the EPANET 2 hydraulic engine,
  so no external DLL, EXE or compiled dependency is required on any platform.
  It reads EPANET INP files or builds a model from a nodes point layer and a
- links line layer, runs a steady-state or extended-period simulation, and
- writes heads, pressures, flows, velocities and headlosses back into the
+ links line layer, runs a steady-state or extended-period simulation, checks
+ the model for connectivity and data errors, classifies hydraulic sectors,
+ and writes heads, pressures, flows, velocities and headlosses back into the
  layer attribute tables.
 
-tracker=https://github.com/rahulvs26/qgis-Irrigation-hydraulic-modeler/issues
-repository=https://github.com/rahulvs26/qgis-Irrigation-hydraulic-modeler
+tracker=https://github.com/rahulvs26/Qgis-Irrrigation/issues
+repository=https://github.com/rahulvs26/Qgis-Irrrigation
 
 # Recommended items:
 
@@ -23,9 +24,9 @@ hasProcessingProvider=no
 # changelog=0.2 - pure-Python EPANET engine, layer IO, dock widget UI
 
 # Tags are comma separated with spaces allowed
-tags=hydraulic, water, epanet, irrigation, network, pipes, python
+tags=hydraulic, hydraulics, water, water distribution, epanet, irrigation, network, pipes, pressure, modelling, python
 
-homepage=https://github.com/rahulvs26/qgis-Irrigation-hydraulic-modeler
+homepage=https://github.com/rahulvs26/Qgis-Irrrigation
 category=Plugins
 icon=icon.png
 experimental=True
