@@ -8,6 +8,8 @@ and a QGIS project file.  This module needs a QGIS Python environment.
 
 import json
 import os
+import shutil
+import zipfile
 
 from qgis.core import (QgsField, QgsProject, QgsVectorFileWriter,
                        QgsVectorLayer)
@@ -98,6 +100,13 @@ class HydraulicProject(object):
         return os.path.join(self.directory, self.name + ".qgz")
 
     # ------------------------------------------------------------------
+    def layer_uri(self, role):
+        """URI a QgsVectorLayer can be built from for ``role``."""
+        path = self.data_path(role)
+        if self.data_format == "gpkg":
+            return "%s|layername=%s" % (path, role)
+        return path
+
     def create(self, add_to_qgis=True):
         """Create the directory, layers and settings; returns the layers."""
         try:
@@ -110,42 +119,86 @@ class HydraulicProject(object):
         node_memory = _empty_layer("nodes", "Point", NODE_FIELDS, self.crs)
         link_memory = _empty_layer("links", "LineString", LINK_FIELDS,
                                    self.crs)
-
+        driver = self.format_info["driver"]
         if self.data_format == "gpkg":
             path = self.data_path()
-            _write_layer(node_memory, path, "GPKG", "nodes",
-                         overwrite=True)
-            _write_layer(link_memory, path, "GPKG", "links",
-                         overwrite=False)
-            node_layer = _load_layer(
-                "%s|layername=nodes" % path, "nodes")
-            link_layer = _load_layer(
-                "%s|layername=links" % path, "links")
+            _write_layer(node_memory, path, driver, "nodes", overwrite=True)
+            _write_layer(link_memory, path, driver, "links", overwrite=False)
         else:
-            node_path = self.data_path("nodes")
-            link_path = self.data_path("links")
-            driver = self.format_info["driver"]
-            _write_layer(node_memory, node_path, driver, "nodes",
-                         overwrite=True)
-            _write_layer(link_memory, link_path, driver, "links",
-                         overwrite=True)
-            node_layer = _load_layer(node_path, "nodes")
-            link_layer = _load_layer(link_path, "links")
+            _write_layer(node_memory, self.data_path("nodes"), driver,
+                         "nodes", overwrite=True)
+            _write_layer(link_memory, self.data_path("links"), driver,
+                         "links", overwrite=True)
+        self.save_settings()
+        return self.open(add_to_qgis)
 
+    def open(self, add_to_qgis=True):
+        """Load the layers of an existing project into QGIS."""
+        if not os.path.isdir(self.directory):
+            raise ProjectError(
+                "The project directory does not exist: %s" % self.directory)
+        node_layer = _load_layer(self.layer_uri("nodes"), "nodes")
+        link_layer = _load_layer(self.layer_uri("links"), "links")
+        if not node_layer.isValid() or not link_layer.isValid():
+            raise ProjectError(
+                "The network layers could not be loaded from %s."
+                % self.directory)
         # An empty GeoJSON file carries no schema, so re-add the attributes
         # to the loaded layer; harmless when they are already there.
         _ensure_fields(node_layer, NODE_FIELDS)
         _ensure_fields(link_layer, LINK_FIELDS)
-
-        if not node_layer.isValid() or not link_layer.isValid():
-            raise ProjectError("The network layers could not be loaded.")
         self.node_layer = node_layer
         self.link_layer = link_layer
         if add_to_qgis:
             QgsProject.instance().addMapLayer(node_layer)
             QgsProject.instance().addMapLayer(link_layer)
-        self.save_settings()
         return node_layer, link_layer
+
+    # ------------------------------------------------------------------
+    def backup(self, zip_path=None):
+        """Write every project file into a ZIP; returns its path."""
+        if zip_path is None:
+            zip_path = os.path.join(
+                os.path.dirname(self.directory),
+                "%s_backup.zip" % self.name)
+        folder = os.path.dirname(os.path.abspath(zip_path))
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder, exist_ok=True)
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for base, _dirs, files in os.walk(self.directory):
+                for filename in files:
+                    full = os.path.join(base, filename)
+                    if os.path.normcase(full) == os.path.normcase(zip_path):
+                        continue
+                    zf.write(full, os.path.relpath(full, self.directory))
+        return zip_path
+
+    def clone(self, new_directory, new_name=None):
+        """Copy the project data into another directory; returns it."""
+        name = (new_name or self.name).strip()
+        target = HydraulicProject(
+            new_directory, name, self.data_format, self.crs,
+            self.flow_units, self.headloss)
+        same_dir = (os.path.normcase(target.directory)
+                    == os.path.normcase(self.directory))
+        if same_dir and target.name == self.name:
+            raise ProjectError(
+                "A clone needs a different directory or a different name.")
+        try:
+            os.makedirs(target.directory, exist_ok=True)
+        except OSError as exc:
+            raise ProjectError(
+                "Cannot create the directory '%s': %s"
+                % (target.directory, exc))
+        done = set()
+        for role in ("nodes", "links"):
+            source = self.data_path(role)
+            if source in done or not os.path.exists(source):
+                continue
+            done.add(source)
+            _copy_dataset(source, target.data_path(role))
+        target.save_settings()
+        return target
 
     # ------------------------------------------------------------------
     def settings(self):
@@ -219,6 +272,24 @@ def _write_layer(layer, path, driver, layer_name, overwrite=True):
 def _load_layer(path, name):
     layer = QgsVectorLayer(path, name, "ogr")
     return layer
+
+
+# Files that belong to a Shapefile dataset besides the .shp itself.
+SHAPEFILE_SIDECARS = (".shp", ".dbf", ".shx", ".prj", ".cpg", ".qix",
+                      ".sbn", ".sbx")
+
+
+def _copy_dataset(source, destination):
+    """Copy a data file, including any Shapefile sidecar files."""
+    base_source, ext = os.path.splitext(source)
+    if ext.lower() == ".shp":
+        base_dest = os.path.splitext(destination)[0]
+        for side in SHAPEFILE_SIDECARS:
+            candidate = base_source + side
+            if os.path.exists(candidate):
+                shutil.copy2(candidate, base_dest + side)
+    else:
+        shutil.copy2(source, destination)
 
 
 def _ensure_fields(layer, fields):

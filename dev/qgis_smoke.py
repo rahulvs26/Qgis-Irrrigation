@@ -79,6 +79,23 @@ def test_project_creation():
                   loaded.name == "demo" and loaded.data_format == fmt,
                   (loaded.name, loaded.data_format))
 
+            reopened_nodes, reopened_links = loaded.open(add_to_qgis=False)
+            check("%s reopen nodes" % fmt, reopened_nodes.isValid())
+            check("%s reopen links" % fmt, reopened_links.isValid())
+            check("%s reopen fields" % fmt,
+                  reopened_nodes.fields().indexFromName("demand") >= 0)
+
+            backup = loaded.backup(os.path.join(base, "%s_backup.zip" % fmt))
+            check("%s backup" % fmt, os.path.exists(backup))
+
+            cloned = loaded.clone(os.path.join(base, "%s_clone" % fmt),
+                                  "cloned")
+            check("%s clone data" % fmt,
+                  os.path.exists(cloned.data_path("nodes")))
+            check("%s clone settings" % fmt,
+                  HydraulicProject.load(cloned.directory).name == "cloned")
+            reopened_nodes = reopened_links = loaded = cloned = None
+
         dw = HydraulicModelerDockWidget()
         dw.directoryEdit.setText(os.path.join(base, "widget"))
         dw.projectNameEdit.setText("widget_demo")
@@ -93,6 +110,16 @@ def test_project_creation():
               dw.nodeLayerCombo.currentData() is not None)
         check("dock selects link layer",
               dw.linkLayerCombo.currentData() is not None)
+
+        # reopen a project created earlier in this test
+        check("dock opens project",
+              dw.open_project(directory=os.path.join(base, "gpkg"), ask=False))
+        check("dock adopted project", dw.project.name == "demo",
+              dw.project.name)
+        check("dock directory field",
+              dw.directoryEdit.text() == dw.project.directory,
+              dw.directoryEdit.text())
+        check("dock layers after open", dw.nodeLayerCombo.count() >= 1)
     finally:
         # release OGR file handles before deleting the temporary files
         node_layer = link_layer = project = dw = None      # noqa: F841

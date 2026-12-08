@@ -65,6 +65,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
     BUTTON_ICONS = (
         ("browseButton", "mActionFolder.svg"),
         ("createProjectButton", "mActionFileNew.svg"),
+        ("openProjectButton", "mActionFileOpen.svg"),
+        ("backupButton", "mActionFileSaveAs.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -125,6 +127,8 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
     def _connect_signals(self):
         self.browseButton.clicked.connect(self.browse_directory)
         self.createProjectButton.clicked.connect(self.create_project)
+        self.openProjectButton.clicked.connect(self.open_project)
+        self.backupButton.clicked.connect(self.backup_project)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
         self.loadInpButton.clicked.connect(self.open_inp_file)
         self.runButton.clicked.connect(self.run_analysis)
@@ -219,11 +223,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             return False
 
         self.project = project
-        self.net = None
-        self.solver = None
-        self.writeButton.setEnabled(False)
-        self.themeButton.setEnabled(False)
-        self._reset_periods()
+        self._adopt_project(project)
         self.refresh_layers()
         self._select_layer(self.nodeLayerCombo, node_layer.id())
         self._select_layer(self.linkLayerCombo, link_layer.id())
@@ -240,6 +240,98 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                      FORMATS[data_format]["label"]))
         self._log("Digitise nodes and links in the new layers, then press "
                   "'Load from layers'.")
+        return True
+
+    def open_project(self, directory=None, ask=True):
+        """Open an existing project; ``directory`` skips the file dialog."""
+        if directory is None:
+            start = self.directoryEdit.text().strip() or \
+                QgsProject.instance().homePath() or ""
+            directory = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Open project directory", start)
+        if not directory:
+            return False
+        try:
+            project = HydraulicProject.load(directory)
+        except ProjectError as exc:
+            self._log(str(exc), error=True)
+            return False
+
+        qgis_path = project.qgis_project_path()
+        if ask and os.path.exists(qgis_path):
+            answer = QtWidgets.QMessageBox.question(
+                self, "Open QGIS project",
+                "Also open the saved QGIS project '%s'?\n"
+                "This replaces the current QGIS project."
+                % os.path.basename(qgis_path),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if answer == QtWidgets.QMessageBox.Yes:
+                return self._load_qgis_project(project)
+
+        try:
+            node_layer, link_layer = project.open()
+        except ProjectError as exc:
+            self._log(str(exc), error=True)
+            return False
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._adopt_project(project)
+        self.refresh_layers()
+        self._select_layer(self.nodeLayerCombo, node_layer.id())
+        self._select_layer(self.linkLayerCombo, link_layer.id())
+        self._log("Opened project '%s' from %s."
+                  % (project.name, project.directory))
+        return True
+
+    def _load_qgis_project(self, project):
+        path = project.qgis_project_path()
+        if not QgsProject.instance().read(path):
+            self._log("Could not open the QGIS project %s" % path,
+                      error=True)
+            return False
+        self._adopt_project(project)
+        self.refresh_layers()
+        self._log("Opened QGIS project %s" % path)
+        return True
+
+    def _adopt_project(self, project):
+        """Point the panel at ``project`` and reset the analysis state."""
+        self.project = project
+        self.directoryEdit.setText(project.directory)
+        self.projectNameEdit.setText(project.name)
+        self.formatCombo.setCurrentIndex(
+            max(self.formatCombo.findData(project.data_format), 0))
+        if project.flow_units is not None:
+            self.flowUnitsCombo.setCurrentIndex(
+                max(self.flowUnitsCombo.findData(project.flow_units), 0))
+        if project.headloss is not None:
+            self.headlossCombo.setCurrentIndex(
+                max(self.headlossCombo.findData(project.headloss), 0))
+        self.net = None
+        self.solver = None
+        self.writeButton.setEnabled(False)
+        self.themeButton.setEnabled(False)
+        self._reset_periods()
+
+    def backup_project(self):
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        suggested = os.path.join(
+            os.path.dirname(self.project.directory),
+            "%s_backup.zip" % self.project.name)
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save project backup", suggested, "Zip files (*.zip)")
+        if not path:
+            return False
+        try:
+            saved = self.project.backup(path)
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._log("Project backed up to %s" % saved)
         return True
 
     @staticmethod
