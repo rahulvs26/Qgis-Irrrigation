@@ -118,13 +118,6 @@
        <item row="6" column="1" colspan="2">
         <widget class="QComboBox" name="recentCombo"/>
        </item>
-       <item row="7" column="0" colspan="3">
-        <widget class="QPushButton" name="importInpButton">
-         <property name="text">
-          <string>Import INP into project...</string>
-         </property>
-        </widget>
-       </item>
       </layout>
      </widget>
     </item>
@@ -172,6 +165,24 @@
          </item>
         </layout>
        </item>
+        <item row="3" column="0" colspan="2">
+         <layout class="QHBoxLayout" name="inpButtons">
+          <item>
+           <widget class="QPushButton" name="importInpButton">
+            <property name="text">
+             <string>Import INP</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="exportInpButton">
+            <property name="text">
+             <string>Export INP...</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
       </layout>
      </widget>
     </item>

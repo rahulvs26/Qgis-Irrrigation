@@ -50,6 +50,7 @@ app.initQgis()
 from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
     HydraulicModelerDockWidget)
 from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
+from hydraulic_modeler.core.units import FLOW_FACTORS             # noqa: E402
 from hydraulic_modeler.core.project import (HydraulicProject,       # noqa: E402
                                             recent_projects, SETTINGS_ENV)
 
@@ -154,6 +155,20 @@ def test_project_creation():
         check("imported link endpoints",
               bool(p1["from_node"]) and bool(p1["to_node"]),
               (p1["from_node"], p1["to_node"]))
+
+        # and back out to INP again
+        exported = os.path.join(base, "exported.inp")
+        check("dock exports INP", dw.export_inp(path=exported))
+        check("exported file exists", os.path.exists(exported))
+        exported_net = read_inp(exported)
+        check("exported node count", exported_net.node_count == 7,
+              exported_net.node_count)
+        check("exported link count", exported_net.link_count == 7,
+              exported_net.link_count)
+        check("exported demand",
+              abs(exported_net.get_node("J2").base_demand
+                  * FLOW_FACTORS[C.EN_GPM] - 80.0) < 1e-6,
+              exported_net.get_node("J2").base_demand)
     finally:
         # release OGR file handles before deleting the temporary files
         node_layer = link_layer = project = dw = None      # noqa: F841
@@ -161,9 +176,11 @@ def test_project_creation():
         gc.collect()
         shutil.rmtree(base, ignore_errors=True)
         # a blocked project write can leave a 0-byte stub in the cwd
-        stub = os.path.join(ROOT, "widget_demo.qgs")
-        if os.path.exists(stub):
-            os.remove(stub)
+        for name in os.listdir(ROOT):
+            stub = os.path.join(ROOT, name)
+            if name.endswith(".qgs") and os.path.isfile(stub) \
+                    and os.path.getsize(stub) == 0:
+                os.remove(stub)
         if previous_settings is None:
             os.environ.pop(SETTINGS_ENV, None)
         else:

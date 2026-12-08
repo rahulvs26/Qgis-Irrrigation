@@ -308,6 +308,24 @@ class HydraulicProject(object):
                     QgsProject.instance().addMapLayer(layer)
         return len(node_features), len(link_features)
 
+    def export_inp(self, path=None, duration=0, hyd_step=3600):
+        """Write the project layers to an EPANET INP file."""
+        from .inp import write_inp
+        from .qgis_io import ModelIO
+
+        if self.node_layer is None or self.link_layer is None:
+            raise ProjectError("The project layers are not loaded.")
+        path = path or os.path.join(self.directory, self.name + ".inp")
+        net = ModelIO().from_layers(
+            self.node_layer, self.link_layer,
+            flow_units=(self.flow_units if self.flow_units is not None
+                        else C.EN_GPM),
+            headloss=(self.headloss if self.headloss is not None
+                      else C.EN_HW),
+            duration=duration, hyd_step=hyd_step)
+        write_inp(net, path)
+        return path
+
     def backup(self, zip_path=None):
         """Write every project file into a ZIP; returns its path."""
         if zip_path is None:

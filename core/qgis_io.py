@@ -110,6 +110,14 @@ def _as_float(value, default=None):
         return default
 
 
+def _geometry(feature):
+    """The feature geometry, or None when it is null or empty."""
+    geom = feature.geometry()
+    if geom is None or geom.isNull() or geom.isEmpty():
+        return None
+    return geom
+
+
 def _units(net):
     return Units(net.options.flow_units)
 
@@ -181,7 +189,10 @@ class ModelIO(object):
             node = Node(nid, ntype)
             elev = _as_float(_raw(feat, fields.get("elevation")), 0.0)
             demand = _as_float(_raw(feat, fields.get("demand")), 0.0)
-            pt = feat.geometry().asPoint() if feat.geometry() else None
+            pt = None
+            geom = _geometry(feat)
+            if geom is not None:
+                pt = geom.asPoint()
             if pt is not None and elev is None:
                 elev = pt.y()
             node.elev = _to_internal(elev if elev is not None else 0.0,
@@ -234,9 +245,10 @@ class ModelIO(object):
                 ltype = LINK_TYPE_WORDS.get(str(word).strip().lower(),
                                             C.EN_PIPE)
             link = Link(lid, ltype, n1.index, n2.index)
+            geom = _geometry(feat)
             length = _as_float(_raw(feat, fields.get("length")), 0.0)
-            if feat.geometry() is not None and not length:
-                length = feat.geometry().length()
+            if geom is not None and not length:
+                length = geom.length()
             link.length = max(_to_internal(length or 0.0, u.length), 1.0)
             link.diameter = _to_internal(
                 _as_float(_raw(feat, fields.get("diameter")), 12.0), u.diam)
@@ -250,8 +262,7 @@ class ModelIO(object):
             link.setting = setting
             if ltype in (C.EN_PRV, C.EN_PSV, C.EN_TCV):
                 link.diameter = link.diameter or 12.0
-            if feat.geometry() is not None:
-                geom = feat.geometry()
+            if geom is not None:
                 parts = geom.asMultiPolyline() if geom.isMultipart() \
                     else [geom.asPolyline()]
                 if parts:

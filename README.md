@@ -68,7 +68,7 @@ used for sparse solving when it is available and is otherwise not needed.
    `project.json` holding the settings, and a QGIS project file into the
    directory, and adds the layers to QGIS.
 3. Digitise nodes and links in the new layers, or pull in an existing model
-   with **Import INP into project...**.
+   with **Import INP** and write it back out with **Export INP...**.
 4. **Open project...** reopens a saved project (the last ones are listed in
    the **Recent** combo) and **Backup** zips it.
 

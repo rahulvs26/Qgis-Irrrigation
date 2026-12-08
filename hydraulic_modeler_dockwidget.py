@@ -69,6 +69,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("openProjectButton", "mActionFileOpen.svg"),
         ("backupButton", "mActionFileSaveAs.svg"),
         ("importInpButton", "mActionReload.svg"),
+        ("exportInpButton", "mActionFileSave.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -134,6 +135,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.openProjectButton.clicked.connect(self.open_project)
         self.backupButton.clicked.connect(self.backup_project)
         self.importInpButton.clicked.connect(self.import_inp)
+        self.exportInpButton.clicked.connect(self.export_inp)
         self.crsButton.clicked.connect(self.choose_crs)
         self.recentCombo.activated.connect(self._open_recent)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
@@ -370,6 +372,29 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self._log("Project backed up to %s" % saved)
+        return True
+
+    def export_inp(self, path=None):
+        """Write the project layers to an EPANET INP file."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        if path is None:
+            suggested = os.path.join(self.project.directory,
+                                     self.project.name + ".inp")
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Export EPANET input file", suggested,
+                "EPANET input files (*.inp);;All files (*)")
+        if not path:
+            return False
+        try:
+            saved = self.project.export_inp(
+                path,
+                duration=int(round(self.durationSpin.value() * 3600)))
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._log("Model exported to %s" % saved)
         return True
 
     def import_inp(self, path=None, confirm=True):
