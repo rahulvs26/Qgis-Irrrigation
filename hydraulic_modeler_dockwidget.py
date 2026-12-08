@@ -68,6 +68,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         ("createProjectButton", "mActionFileNew.svg"),
         ("openProjectButton", "mActionFileOpen.svg"),
         ("backupButton", "mActionFileSaveAs.svg"),
+        ("importInpButton", "mActionReload.svg"),
         ("loadLayersButton", "mActionAdd.svg"),
         ("loadInpButton", "mActionFileOpen.svg"),
         ("runButton", "mActionStart.svg"),
@@ -132,6 +133,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.createProjectButton.clicked.connect(self.create_project)
         self.openProjectButton.clicked.connect(self.open_project)
         self.backupButton.clicked.connect(self.backup_project)
+        self.importInpButton.clicked.connect(self.import_inp)
         self.crsButton.clicked.connect(self.choose_crs)
         self.recentCombo.activated.connect(self._open_recent)
         self.loadLayersButton.clicked.connect(self.load_from_layers)
@@ -368,6 +370,43 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
             self._report_exception(exc)
             return False
         self._log("Project backed up to %s" % saved)
+        return True
+
+    def import_inp(self, path=None, confirm=True):
+        """Copy an EPANET INP model into the project layers."""
+        if self.project is None:
+            self._log("Create or open a project first.", error=True)
+            return False
+        if path is None:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Import EPANET input file", "",
+                "EPANET input files (*.inp);;All files (*)")
+        if not path:
+            return False
+        if confirm:
+            answer = QtWidgets.QMessageBox.question(
+                self, "Import INP",
+                "Replace the features in the project layers with the "
+                "contents of '%s'?" % os.path.basename(path),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return False
+        try:
+            node_count, link_count = self.project.import_inp(path)
+        except Exception as exc:
+            self._report_exception(exc)
+            return False
+        self._adopt_project(self.project)
+        self.refresh_layers()
+        if self.project.node_layer is not None:
+            self._select_layer(self.nodeLayerCombo,
+                               self.project.node_layer.id())
+        if self.project.link_layer is not None:
+            self._select_layer(self.linkLayerCombo,
+                               self.project.link_layer.id())
+        self._log("Imported %d nodes and %d links from %s."
+                  % (node_count, link_count, os.path.basename(path)))
         return True
 
     @staticmethod

@@ -132,6 +132,28 @@ def test_project_creation():
               dw.directoryEdit.text() == dw.project.directory,
               dw.directoryEdit.text())
         check("dock layers after open", dw.nodeLayerCombo.count() >= 1)
+
+        # import an INP model into the project layers
+        check("dock imports INP",
+              dw.import_inp(path=os.path.join(HERE, "net2.inp"),
+                            confirm=False))
+        node_layer = dw.project.node_layer
+        link_layer = dw.project.link_layer
+        check("imported node count", node_layer.featureCount() == 7,
+              node_layer.featureCount())
+        check("imported link count", link_layer.featureCount() == 7,
+              link_layer.featureCount())
+        j2 = [f for f in node_layer.getFeatures() if f["id"] == "J2"][0]
+        check("imported elevation", abs(j2["elevation"] - 98.0) < 1e-6,
+              j2["elevation"])
+        check("imported demand", abs(j2["demand"] - 80.0) < 1e-6,
+              j2["demand"])
+        check("imported geometry",
+              j2.geometry() is not None and not j2.geometry().isEmpty())
+        p1 = [f for f in link_layer.getFeatures() if f["id"] == "P1"][0]
+        check("imported link endpoints",
+              bool(p1["from_node"]) and bool(p1["to_node"]),
+              (p1["from_node"], p1["to_node"]))
     finally:
         # release OGR file handles before deleting the temporary files
         node_layer = link_layer = project = dw = None      # noqa: F841

@@ -11,9 +11,11 @@ import os
 import shutil
 import zipfile
 
-from qgis.core import (QgsField, QgsProject, QgsVectorFileWriter,
-                       QgsVectorLayer)
+from qgis.core import (QgsFeature, QgsField, QgsGeometry, QgsProject,
+                       QgsVectorFileWriter, QgsVectorLayer)
 from qgis.PyQt.QtCore import QVariant
+
+from . import constants as C
 
 NODE_FIELDS = (
     ("id", QVariant.String),
@@ -237,6 +239,75 @@ class HydraulicProject(object):
         return node_layer, link_layer
 
     # ------------------------------------------------------------------
+    def import_inp(self, inp_path, add_to_qgis=True):
+        """Replace the project layers with the contents of an INP file.
+
+        Attribute values are written in the INP file's own units, and the
+        project's flow units and headloss formula follow the file.
+        Returns ``(node_count, link_count)``.
+        """
+        from .inp import read_inp
+        from .units import Units
+
+        net = read_inp(inp_path)
+        units = Units(net.options.flow_units)
+        self.flow_units = net.options.flow_units
+        self.headloss = net.options.headloss
+
+        if self.node_layer is None or self.link_layer is None:
+            self.open(add_to_qgis=False)
+        node_layer, link_layer = self.node_layer, self.link_layer
+
+        node_features = []
+        for node in net.nodes:
+            values = {
+                "id": node.id,
+                "type": _node_type_name(node),
+                "elevation": node.elev * units.elev,
+                "demand": node.base_demand * units.flow,
+                "pattern": node.pattern or "",
+                "emitter": node.emitter,
+            }
+            geometry = None
+            if node.x or node.y:
+                geometry = QgsGeometry.fromWkt(
+                    "POINT(%r %r)" % (node.x, node.y))
+            node_features.append(_make_feature(node_layer, values, geometry))
+
+        link_features = []
+        for link in net.links:
+            start = net.nodes[link.n1]
+            end = net.nodes[link.n2]
+            values = {
+                "id": link.id,
+                "from_node": start.id,
+                "to_node": end.id,
+                "length": link.length * units.length,
+                "diameter": link.diameter * units.diam,
+                "roughness": link.roughness,
+                "minorloss": link.minor_loss,
+                "type": C.LINK_TYPE_NAMES.get(link.type, "Pipe"),
+                "status": "Open" if link.init_status != C.EN_CLOSED
+                else "Closed",
+                "setting": (link.init_setting if link.init_setting
+                            is not None else link.setting),
+            }
+            geometry = None
+            if (start.x or start.y) and (end.x or end.y):
+                geometry = QgsGeometry.fromWkt(
+                    "LINESTRING(%r %r, %r %r)"
+                    % (start.x, start.y, end.x, end.y))
+            link_features.append(_make_feature(link_layer, values, geometry))
+
+        _replace_features(node_layer, node_features)
+        _replace_features(link_layer, link_features)
+        self.save_settings()
+        if add_to_qgis:
+            for layer in (node_layer, link_layer):
+                if QgsProject.instance().mapLayer(layer.id()) is None:
+                    QgsProject.instance().addMapLayer(layer)
+        return len(node_features), len(link_features)
+
     def backup(self, zip_path=None):
         """Write every project file into a ZIP; returns its path."""
         if zip_path is None:
@@ -354,6 +425,46 @@ def _write_layer(layer, path, driver, layer_name, overwrite=True):
 def _load_layer(path, name):
     layer = QgsVectorLayer(path, name, "ogr")
     return layer
+
+
+def _node_type_name(node):
+    if node.is_reservoir:
+        return "reservoir"
+    if node.is_tank:
+        return "tank"
+    return "junction"
+
+
+def _make_feature(layer, values, geometry=None):
+    """Build a feature, matching ``values`` to fields by name."""
+    feature = QgsFeature(layer.fields())
+    fields = layer.fields()
+    for name, value in values.items():
+        index = fields.indexFromName(name)
+        if index >= 0 and value is not None:
+            feature.setAttribute(index, value)
+    if geometry is not None:
+        feature.setGeometry(geometry)
+    return feature
+
+
+def _replace_features(layer, features):
+    """Delete every feature of ``layer`` and add ``features``."""
+    layer.startEditing()
+    try:
+        ids = [f.id() for f in layer.getFeatures()]
+        if ids:
+            layer.deleteFeatures(ids)
+        if features:
+            layer.addFeatures(features)
+    except Exception:
+        layer.rollback()
+        raise
+    if not layer.commitChanges():
+        errors = layer.commitErrors()
+        raise ProjectError("Could not save the imported features: %s"
+                           % "; ".join(errors))
+    layer.updateExtents()
 
 
 # Files that belong to a Shapefile dataset besides the .shp itself.

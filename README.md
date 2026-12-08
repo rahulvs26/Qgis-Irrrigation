@@ -63,11 +63,14 @@ used for sparse solving when it is available and is otherwise not needed.
 
 1. Open the plugin from the *Hydraulic Modeler* toolbar button.
 2. In the **Project** group pick a directory, type a name, choose the data
-   format (GeoPackage, Shapefile or GeoJSON) and press **Create project**.
-   That writes the node and link layers, a `project.json` holding the
-   settings, and a QGIS project file into the directory, and adds the layers
-   to QGIS.
-3. Digitise nodes and links in the new layers.
+   format (GeoPackage, Shapefile or GeoJSON), set the CRS and press
+   **Create project**. That writes the node and link layers, a
+   `project.json` holding the settings, and a QGIS project file into the
+   directory, and adds the layers to QGIS.
+3. Digitise nodes and links in the new layers, or pull in an existing model
+   with **Import INP into project...**.
+4. **Open project...** reopens a saved project (the last ones are listed in
+   the **Recent** combo) and **Backup** zips it.
 
 You can also skip this and work on layers that already exist.
 
