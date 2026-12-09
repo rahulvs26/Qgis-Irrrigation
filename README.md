@@ -218,8 +218,14 @@ compares the solver against the independent formulation.
 ## Limitations
 
 - Hydraulics only: water quality (age, trace, chemical transport) is not
-  simulated.
-- Simple controls are applied; rule-based controls are not.
+  simulated; the toolkit quality calls return error 251.
+- Simple controls and rule-based controls are both applied, but the
+  `FILLTIME`, `DRAINTIME` and `POWER` rule premises are rejected with an
+  explicit message instead of being evaluated.
+- Pumps defined only by `POWER` keep that value as data, but the solver does
+  not model constant-power pumps yet.
+- A pump's head-curve association is kept in per-element layer-set projects;
+  the compact links layer has no `curve` field, so it is lost there.
 - PRV/PSV/PBV/FCV status review during iteration is a fixed-point update and
   can be less robust than EPANET's on hard valve configurations.
 - Pump efficiency curves are not modelled; reported energy assumes 75%
