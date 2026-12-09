@@ -1111,6 +1111,56 @@ def test_project_manager_dialog():
         shutil.rmtree(base, ignore_errors=True)
 
 
+def test_dock_with_iface():
+    print("Dock widget with a QGIS interface")
+    from hydraulic_modeler.hydraulic_modeler_dockwidget import (
+        HydraulicModelerDockWidget)
+    from qgis.core import QgsApplication
+    try:
+        from qgis.PyQt.QtWidgets import QAction
+    except ImportError:                       # Qt6
+        from qgis.PyQt.QtGui import QAction
+
+    class _FakeIface(object):
+        """Mimics QgisInterface: the actions are methods, not attributes."""
+
+        def __init__(self):
+            self.triggered = []
+
+        def _action(self, name):
+            action = QAction(name)
+            action.setIcon(QgsApplication.getThemeIcon("mActionAdd.svg"))
+            action.triggered.connect(
+                lambda _checked=False, n=name: self.triggered.append(n))
+            return action
+
+        def actionToggleEditing(self):
+            return self._action("toggle")
+
+        def actionAddFeature(self):
+            return self._action("add")
+
+        def actionVertexTool(self):
+            return self._action("vertex")
+
+        def actionSaveActiveLayerEdits(self):
+            return self._action("save")
+
+        def activeLayer(self):
+            return None
+
+    fake = _FakeIface()
+    dock = HydraulicModelerDockWidget(fake)
+    check("constructs with an interface", dock is not None)
+    check("drawing icons set",
+          not dock.addFeatureButton.icon().isNull())
+    check("action triggered", dock._trigger("actionToggleEditing"))
+    check("QGIS action fired", fake.triggered == ["toggle"], fake.triggered)
+    check("unknown action handled",
+          dock._trigger("actionDoesNotExist") is False)
+    check("editing needs a layer", dock.toggle_editing() is False)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -1126,6 +1176,7 @@ def main():
     test_import_into_layer_set()
     test_import_into_compact()
     test_project_manager_dialog()
+    test_dock_with_iface()
     app.exitQgis()
     print()
     if FAILS:

@@ -120,16 +120,28 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         self.browseButton.setToolButtonStyle(
             Qt.ToolButtonTextBesideIcon)
         # the drawing buttons borrow QGIS's own icons so they always match
-        if self.iface is not None:
-            for widget_name, action_name in (
-                    ("toggleEditButton", "actionToggleEditing"),
-                    ("addFeatureButton", "actionAddFeature"),
-                    ("vertexToolButton", "actionVertexTool"),
-                    ("saveEditsButton", "actionSaveActiveLayerEdits")):
-                widget = getattr(self, widget_name, None)
-                action = getattr(self.iface, action_name, None)
-                if widget is not None and action is not None:
-                    widget.setIcon(action.icon())
+        for widget_name, action_name in (
+                ("toggleEditButton", "actionToggleEditing"),
+                ("addFeatureButton", "actionAddFeature"),
+                ("vertexToolButton", "actionVertexTool"),
+                ("saveEditsButton", "actionSaveActiveLayerEdits")):
+            widget = getattr(self, widget_name, None)
+            action = self._iface_action(action_name)
+            if widget is not None and action is not None:
+                widget.setIcon(action.icon())
+
+    def _iface_action(self, action_name):
+        """The QAction behind a QgisInterface action accessor.
+
+        On QgisInterface these are methods (``actionAddFeature()``), not
+        attributes, so they have to be called.
+        """
+        if self.iface is None:
+            return None
+        accessor = getattr(self.iface, action_name, None)
+        if accessor is None:
+            return None
+        return accessor() if callable(accessor) else accessor
 
     # ------------------------------------------------------------------
     # drawing (delegates to QGIS's native tools)
@@ -138,7 +150,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
         if self.iface is None:
             self._log("Drawing needs a running QGIS interface.", error=True)
             return False
-        action = getattr(self.iface, action_name, None)
+        action = self._iface_action(action_name)
         if action is None:
             self._log("QGIS has no action called %s." % action_name,
                       error=True)
