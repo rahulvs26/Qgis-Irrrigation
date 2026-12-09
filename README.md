@@ -228,6 +228,10 @@ compares the solver against the independent formulation.
   the compact links layer has no `curve` field, so it is lost there.
 - PRV/PSV/PBV/FCV status review during iteration is a fixed-point update and
   can be less robust than EPANET's on hard valve configurations.
+- Digital-twin elements (service connections, shut-off valves, meters, sensor
+  and field data) are not modelled yet.
+- The panel's Drawing group forwards to QGIS's own editing tools; its
+  interactive behaviour still needs a human click-through to be verified.
 - Pump efficiency comes from the pump's efficiency curve (`[ENERGY] PUMP id
   EFFIC curve`) when the model defines one; reported energy otherwise assumes
   75% efficiency.

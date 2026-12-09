@@ -639,6 +639,39 @@ def test_pump_efficiency():
           (with_curve, without))
 
 
+def test_package():
+    print("Packaging")
+    import shutil
+    import zipfile
+    from build_zip import build
+
+    out = os.path.join(HERE, "_tmp_pkg")
+    os.makedirs(out, exist_ok=True)
+    try:
+        path, entries = build(out)
+        check("zip created", os.path.exists(path), path)
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            bad = archive.testzip()
+        check("zip is valid", bad is None, bad)
+        check("has plugin init", "hydraulic_modeler/__init__.py" in names)
+        check("has entry module",
+              "hydraulic_modeler/hydraulic_modeler.py" in names)
+        check("has solver", "hydraulic_modeler/core/solver.py" in names)
+        check("has metadata", "hydraulic_modeler/metadata.txt" in names)
+        check("has ui",
+              "hydraulic_modeler/hydraulic_modeler_dockwidget_base.ui"
+              in names)
+        check("no dev files",
+              not any(n.startswith("hydraulic_modeler/dev/") for n in names))
+        check("no caches", not any("__pycache__" in n for n in names))
+        check("single package folder",
+              {n.split("/")[0] for n in names} == {"hydraulic_modeler"},
+              {n.split("/")[0] for n in names})
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def main():
     test_options()
     test_steady_state()
@@ -652,6 +685,7 @@ def main():
     test_validation()
     test_sectors()
     test_pump_efficiency()
+    test_package()
     test_rules()
     test_start_clocktime()
     test_rule_premises()
