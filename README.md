@@ -228,8 +228,9 @@ compares the solver against the independent formulation.
   the compact links layer has no `curve` field, so it is lost there.
 - PRV/PSV/PBV/FCV status review during iteration is a fixed-point update and
   can be less robust than EPANET's on hard valve configurations.
-- Pump efficiency curves are not modelled; reported energy assumes 75%
-  efficiency.
+- Pump efficiency comes from the pump's efficiency curve (`[ENERGY] PUMP id
+  EFFIC curve`) when the model defines one; reported energy otherwise assumes
+  75% efficiency.
 
 ---
 

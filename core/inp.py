@@ -173,6 +173,7 @@ class InpReader(object):
         self._read_tanks(raw.get("TANKS", []))
         self._read_pipes(raw.get("PIPES", []))
         self._read_pumps(raw.get("PUMPS", []))
+        self._read_energy(raw.get("ENERGY", []))
         self._read_valves(raw.get("VALVES", []))
         self._read_demands(raw.get("DEMANDS", []))
         self._read_emitters(raw.get("EMITTERS", []))
@@ -524,6 +525,22 @@ class InpReader(object):
             if node is not None:
                 node.emitter = _as_float(tok[1])
 
+    def _read_energy(self, rows):
+        """Read the pump efficiency curves from [ENERGY].
+
+        The section is also kept verbatim for writing, so only the entries we
+        understand are interpreted here: ``PUMP id EFFIC curve``.
+        """
+        for _ln, line in rows:
+            tok = _tokens(line)
+            if len(tok) < 4 or tok[0].upper() != "PUMP":
+                continue
+            if tok[2].upper() != "EFFIC":
+                continue
+            link = self.net.get_link(tok[1])
+            if link is not None and link.is_pump:
+                link.effic_curve = tok[3]
+
     def _read_status(self, rows):
         net = self.net
         for _ln, line in rows:
@@ -669,6 +686,19 @@ class InpReader(object):
                 cv = n.tank_volcurve
                 cv.points = [(x / u.head, y / u.volume)
                              for x, y in cv.points]
+        # pump efficiency curves: X in flow units, Y is a percentage
+        converted = set()
+        for link in net.links:
+            cv = link.effic_curve
+            if cv is None:
+                continue
+            if isinstance(cv, str):
+                cv = net.get_curve(cv) or net.add_curve(Curve(cv))
+                link.effic_curve = cv
+            if id(cv) in converted:
+                continue
+            converted.add(id(cv))
+            cv.points = [(x / u.flow, y) for x, y in cv.points]
         # status overrides
         for lid, st in self._pending_status:
             link = net.get_link(lid)

@@ -486,12 +486,25 @@ class EpanetToolkit(object):
         area = math.pi * link.diameter * link.diameter / 4.0
         return abs(link.flow) / area
 
+    def _pump_efficiency(self, link):
+        """Pump efficiency (0-1) at its current flow.
+
+        Uses the pump's efficiency curve when it has one (percent, or a
+        fraction if the curve stores values below 1), and 75% otherwise.
+        """
+        curve = getattr(link, "effic_curve", None)
+        if curve is not None and curve.points:
+            from .headloss import piecewise_curve_head
+            value, _slope = piecewise_curve_head(curve.points, link.flow)
+            if value > 1.0:
+                value /= 100.0
+            return min(max(value, 0.01), 1.0)
+        return 0.75
+
     def _energy(self, link):
         """Pump energy usage in kilowatts.
 
         Power = rho * g * Q * H / efficiency, with Q in m3/s and H in m.
-        Efficiency defaults to 75% because EPANET 2.0 only reports a
-        curve-derived efficiency, which this engine does not model.
         """
         if not link.is_pump or link.flow <= 0.0:
             return 0.0
@@ -500,7 +513,7 @@ class EpanetToolkit(object):
             return 0.0
         q_m3s = link.flow * 0.028316846592
         h_m = gain_ft * 0.3048
-        efficiency = 0.75
+        efficiency = self._pump_efficiency(link)
         return 9.81 * 1000.0 * q_m3s * h_m / efficiency / 1000.0
 
     @_wrap

@@ -568,6 +568,77 @@ def test_valve_setting_units():
           link_setting_from_display(pump, 0.8, u) == 0.8)
 
 
+PUMP_INP = """\
+[JUNCTIONS]
+ J1  100  0
+ J2   90  0
+
+[RESERVOIRS]
+ R1  150
+
+[PIPES]
+ P1  R1  J1  100  12  120  0  Open
+
+[PUMPS]
+ PU1  J1  J2  HEAD CH1
+
+[CURVES]
+ CH1  0    120
+ CH1  500  100
+ CH1  1000 60
+ CE1  0    60
+ CE1  500  85
+ CE1  1000 40
+
+[ENERGY]
+ PUMP  PU1  EFFIC  CE1
+
+[OPTIONS]
+ UNITS     GPM
+ HEADLOSS  H-W
+
+[END]
+"""
+
+
+def test_pump_efficiency():
+    print("Pump efficiency curve")
+    path = _write_temp(PUMP_INP, "_selftest_pump.inp")
+    try:
+        net = read_inp(path)
+    finally:
+        os.remove(path)
+    pump = net.get_link("PU1")
+    curve = pump.effic_curve
+    check("efficiency curve attached", curve is not None, curve)
+    # X is converted to internal cfs, Y stays a percentage
+    check("curve X converted",
+          approx(curve.points[1][0], 500.0 / 448.831, 1.0e-6),
+          curve.points[1][0])
+    check("curve Y kept", approx(curve.points[1][1], 85.0), curve.points[1][1])
+
+    tk = EpanetToolkit()
+    pump.flow = 500.0 / 448.831            # exactly the middle curve point
+    check("efficiency from curve",
+          approx(tk._pump_efficiency(pump), 0.85, 1.0e-6),
+          tk._pump_efficiency(pump))
+    pump.effic_curve = None
+    check("efficiency default", approx(tk._pump_efficiency(pump), 0.75),
+          tk._pump_efficiency(pump))
+
+    # energy is lower with the curve's 85 % than with the 75 % default
+    pump.effic_curve = curve
+    pump.headloss = -50.0
+    with_curve = tk._energy(pump)
+    pump.effic_curve = None
+    without = tk._energy(pump)
+    check("energy uses the curve", with_curve < without,
+          (with_curve, without))
+    check("energy value",
+          approx(with_curve, without * 0.75 / 0.85, 1.0e-6),
+          (with_curve, without))
+
+
 def main():
     test_options()
     test_steady_state()
@@ -580,6 +651,7 @@ def main():
     test_period_browser()
     test_validation()
     test_sectors()
+    test_pump_efficiency()
     test_rules()
     test_start_clocktime()
     test_rule_premises()

@@ -146,7 +146,7 @@ class Link(object):
     __slots__ = (
         "id", "index", "type", "n1", "n2", "diameter", "length",
         "roughness", "minor_loss", "init_status", "init_setting",
-        "kb", "kw", "curve", "valve_pt", "comment",
+        "kb", "kw", "curve", "valve_pt", "comment", "effic_curve",
         # parser scratch: unresolved node ids and pump power
         "_n1_id", "_n2_id", "_power", "vertices",
         # results
@@ -169,6 +169,7 @@ class Link(object):
         self.kw = 0.0
         self.curve = None
         self.valve_pt = None
+        self.effic_curve = None
         self.comment = ""
         self._n1_id = None
         self._n2_id = None
