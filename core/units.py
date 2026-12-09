@@ -120,3 +120,28 @@ class Units(object):
 
     def __repr__(self):
         return "<Units %s>" % self.flow_unit_name
+
+
+def link_setting_to_display(link, units):
+    """A link's setting in the units a layer or INP file shows it in.
+
+    Valve pressure settings (PRV/PSV/PBV) are shown as pressure - psi for
+    US flow units, metres of head for SI - and FCV settings as a flow.
+    Pump speed and every other setting are dimensionless.
+    """
+    if link.is_valve:
+        if link.type in (C.EN_PRV, C.EN_PSV, C.EN_PBV):
+            return link.setting * units.pressure
+        if link.type == C.EN_FCV:
+            return link.setting * units.flow
+    return link.setting
+
+
+def link_setting_from_display(link, value, units):
+    """Convert a layer or INP setting into the engine's internal units."""
+    if link.is_valve:
+        if link.type in (C.EN_PRV, C.EN_PSV, C.EN_PBV):
+            return value / units.pressure if units.pressure else value
+        if link.type == C.EN_FCV:
+            return value / units.flow if units.flow else value
+    return value

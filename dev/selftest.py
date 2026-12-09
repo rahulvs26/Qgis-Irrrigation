@@ -539,6 +539,35 @@ def test_rule_premises():
               word in msg and "not supported" in msg, msg)
 
 
+def test_valve_setting_units():
+    print("Valve settings in display units")
+    from core.units import (Units, link_setting_to_display,
+                            link_setting_from_display)
+    # PRV settings are psi with US flow units and metres of head with SI.
+    for flow_units, factor, shown in ((C.EN_GPM, 0.4333, 40.0),
+                                      (C.EN_LPS, 0.3048, 30.0)):
+        u = Units(flow_units)
+        valve = Link("V", C.EN_PRV, 0, 0)
+        valve.setting = link_setting_from_display(valve, shown, u)
+        check("%s valve setting is head"
+              % u.flow_unit_name, approx(valve.setting, shown / factor),
+              valve.setting)
+        check("%s valve setting shown again"
+              % u.flow_unit_name,
+              approx(link_setting_to_display(valve, u), shown),
+              link_setting_to_display(valve, u))
+    u = Units(C.EN_GPM)
+    fcv = Link("F", C.EN_FCV, 0, 0)
+    fcv.setting = link_setting_from_display(fcv, 500.0, u)
+    check("FCV setting is a flow", approx(fcv.setting, 500.0 / u.flow),
+          fcv.setting)
+    pump = Link("PU", C.EN_PUMP, 0, 0)
+    pump.setting = 0.8
+    check("pump speed is not converted",
+          link_setting_to_display(pump, u) == 0.8 and
+          link_setting_from_display(pump, 0.8, u) == 0.8)
+
+
 def main():
     test_options()
     test_steady_state()
@@ -547,6 +576,7 @@ def main():
     test_toolkit()
     test_tank_volume_curve()
     test_power_and_volume_curve_roundtrip()
+    test_valve_setting_units()
     test_period_browser()
     test_validation()
     test_sectors()

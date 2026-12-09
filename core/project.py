@@ -19,6 +19,7 @@ from . import constants as C
 from .model import Control, Curve, Pattern
 from .rules import Rule
 from .theming import apply_element_style
+from .units import link_setting_to_display
 
 NODE_FIELDS = (
     ("id", QVariant.String),
@@ -460,8 +461,7 @@ class HydraulicProject(object):
                 "type": C.LINK_TYPE_NAMES.get(link.type, "Pipe"),
                 "status": "Open" if link.init_status != C.EN_CLOSED
                 else "Closed",
-                "setting": (link.init_setting if link.init_setting
-                            is not None else link.setting),
+                "setting": _link_setting_value(link, units),
                 "power": link.power,
             }
             geometry = None
@@ -544,7 +544,7 @@ class HydraulicProject(object):
                 values = dict(common,
                               type=C.LINK_TYPE_NAMES[link.type],
                               diameter=link.diameter * units.diam,
-                              setting=link.setting,
+                              setting=link_setting_to_display(link, units),
                               minorloss=link.minor_loss)
             else:
                 role = "pipes"
@@ -848,6 +848,18 @@ def _tank_values(node, units):
         "vol_curve": getattr(node.tank_volcurve, "id",
                              node.tank_volcurve) or "",
     }
+
+
+def _link_setting_value(link, units):
+    """The value for a layer's shared 'setting' field.
+
+    Pumps store their speed there; valves store their pressure (psi or m)
+    or flow setting, converted from the engine's internal units.
+    """
+    if link.is_pump:
+        return (link.init_setting if link.init_setting is not None
+                else link.setting)
+    return link_setting_to_display(link, units)
 
 
 def _control_to_dict(control):

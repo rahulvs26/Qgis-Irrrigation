@@ -50,7 +50,8 @@ app.initQgis()
 from hydraulic_modeler.hydraulic_modeler_dockwidget import (      # noqa: E402
     HydraulicModelerDockWidget)
 from hydraulic_modeler.core import read_inp, constants as C        # noqa: E402
-from hydraulic_modeler.core.units import FLOW_FACTORS             # noqa: E402
+from hydraulic_modeler.core.units import (FLOW_FACTORS, PSI_PER_FT,   # noqa: E402
+                                          FT_TO_M)
 from hydraulic_modeler.core.qgis_io import ModelIO                # noqa: E402
 from hydraulic_modeler.core.project import (HydraulicProject,       # noqa: E402
                                             recent_projects, SETTINGS_ENV,
@@ -885,6 +886,29 @@ IMPORT_INP = """\
  DURATION             0:00
 """
 
+VALVE_SI_INP = """\
+[JUNCTIONS]
+ J1  100  5
+ J2   90  5
+
+[RESERVOIRS]
+ R1  150
+
+[TANKS]
+ T1  110  10  0  20  30  0
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  J1  J2   800  10  120  0  Open
+
+[VALVES]
+ V1  J2  T1  200  PRV  30
+
+[OPTIONS]
+ UNITS                LPS
+ HEADLOSS             H-W
+"""
+
 
 def test_import_into_layer_set():
     print("INP import into layer set")
@@ -933,6 +957,20 @@ def test_import_into_layer_set():
         check("pattern stored", net.get_pattern("PX") is not None)
         check("valve type kept",
               net.get_link("V1").type == C.EN_PRV, net.get_link("V1").type)
+        valve = [f for f in project.layers["valves"].getFeatures()
+                 if f["id"] == "V1"][0]
+        check("valve setting in psi", abs(valve["setting"] - 40.0) < 1e-9,
+              valve["setting"])
+        check("valve setting converted to head",
+              abs(net.get_link("V1").setting - 40.0 / PSI_PER_FT) < 1e-6,
+              net.get_link("V1").setting)
+        exported = os.path.join(base, "exported.inp")
+        project.export_inp(path=exported)
+        exported_net = read_inp(exported)
+        check("valve setting survives export",
+              abs(exported_net.get_link("V1").setting
+                  - net.get_link("V1").setting) < 1e-6,
+              exported_net.get_link("V1").setting)
         HydraulicSolver(net).solve()
         check("imported model solves",
               all(n.head == n.head for n in net.nodes))
@@ -992,6 +1030,22 @@ def test_import_into_compact():
         check("compact pump power kept",
               abs(net.get_link("PU2").power - 25.0) < 1e-9,
               net.get_link("PU2").power)
+
+        # metric units: valve settings are metres of head in the layers
+        inp_si = os.path.join(base, "si.inp")
+        with open(inp_si, "w", encoding="utf-8") as fh:
+            fh.write(VALVE_SI_INP)
+        project.import_inp(inp_si, add_to_qgis=False)
+        valve = [f for f in project.link_layer.getFeatures()
+                 if f["id"] == "V1"][0]
+        check("SI valve setting in metres",
+              abs(valve["setting"] - 30.0) < 1e-9, valve["setting"])
+        net = project.model(duration=0)
+        check("SI valve setting converted to head",
+              abs(net.get_link("V1").setting - 30.0 / FT_TO_M) < 1e-6,
+              net.get_link("V1").setting)
+        check("SI flow units follow the file",
+              project.flow_units == C.EN_LPS, project.flow_units)
     finally:
         project = None
         QgsProject.instance().removeAllMapLayers()

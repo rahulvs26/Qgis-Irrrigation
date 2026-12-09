@@ -20,7 +20,7 @@ from qgis.core import (QgsField, QgsFeature, QgsGeometry, QgsPoint,
 from qgis.PyQt.QtCore import QVariant
 
 from .model import Network, Node, Link, Pattern, Curve, EpanetError
-from .units import Units
+from .units import Units, link_setting_from_display
 from . import constants as C
 
 # Alias tables: canonical field -> accepted spellings.
@@ -357,7 +357,9 @@ class ModelIO(object):
                 closed = str(status).strip().lower() in ("closed", "0", "c", "off")
                 link.init_status = C.EN_CLOSED if closed else C.EN_OPEN
             setting = _as_float(_raw(feat, fields.get("setting")), 1.0)
-            link.setting = setting
+            # PRV/PSV/PBV settings are pressure (psi or m), FCV settings a
+            # flow; the engine stores feet of head and cfs.
+            link.setting = link_setting_from_display(link, setting, u)
             link.power = _as_float(_raw(feat, fields.get("power")), 0.0)
             if ltype in (C.EN_PRV, C.EN_PSV, C.EN_TCV):
                 link.diameter = link.diameter or 12.0
