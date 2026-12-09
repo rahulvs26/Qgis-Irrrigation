@@ -27,11 +27,22 @@ NODE_ATTRS = {"DEMAND", "HEAD", "PRESSURE", "LEVEL"}
 LINK_ATTRS = {"FLOW", "STATUS", "SETTING"}
 SYSTEM_ATTRS = {"TIME", "CLOCKTIME", "DAY"}
 
+# Premises that EPANET 2.2 accepts but this engine cannot evaluate: they
+# need tank fill/drain rates or pump power from the solver.
+UNSUPPORTED_ATTRS = {
+    "FILLTIME": "FILLTIME premises are not supported by this engine; "
+                "use TANK <id> LEVEL instead",
+    "DRAINTIME": "DRAINTIME premises are not supported by this engine; "
+                 "use TANK <id> LEVEL instead",
+    "POWER": "POWER premises are not supported by this engine; "
+             "use PUMP <id> FLOW or SETTING instead",
+}
+
 RELATIONS = {
     "=": "=", "IS": "=", "<>": "<>", "NOT": "<>", "<": "<", "BELOW": "<",
     ">": ">", "ABOVE": ">", "<=": "<=", ">=": ">=",
 }
-STATUS_WORDS = {"OPEN": C.EN_OPEN, "CLOSED": C.EN_CLOSED, "ACTIVE": -1}
+STATUS_WORDS = {"OPEN": C.EN_OPEN, "CLOSED": C.EN_CLOSED, "ACTIVE": C.EN_ACTIVE}
 
 
 class Rule(object):
@@ -174,8 +185,12 @@ class CompiledRule(object):
         if len(tok) < 4:
             self._err("incomplete premise '%s'" % " ".join(tok))
         first = tok[0].upper()
+        if first in UNSUPPORTED_ATTRS:
+            self._err(UNSUPPORTED_ATTRS[first])
         if first == "SYSTEM":
             attr = tok[1].upper()
+            if attr in UNSUPPORTED_ATTRS:
+                self._err(UNSUPPORTED_ATTRS[attr])
             if attr not in SYSTEM_ATTRS:
                 self._err("unknown system attribute '%s'" % tok[1])
             rel_i = 2
@@ -187,6 +202,8 @@ class CompiledRule(object):
             obj = tok[1]
             attr = tok[2].upper()
             kind = "node" if first in NODE_WORDS else "link"
+            if attr in UNSUPPORTED_ATTRS:
+                self._err(UNSUPPORTED_ATTRS[attr])
             allowed = NODE_ATTRS if kind == "node" else LINK_ATTRS
             if attr not in allowed:
                 self._err("unknown attribute '%s'" % tok[2])
@@ -311,12 +328,17 @@ class RuleEngine(object):
             word = p.value.strip().upper()
             if word not in STATUS_WORDS:
                 return False
-            if word == "ACTIVE":
-                return False
-            is_open = link.init_status != C.EN_CLOSED
-            want_open = STATUS_WORDS[word] == C.EN_OPEN
-            same = is_open == want_open
-            return same if p.rel == "=" else not same
+            closed = link.init_status == C.EN_CLOSED
+            if word == "CLOSED":
+                holds = closed
+            elif word == "ACTIVE":
+                # EPANET marks a regulating valve ACTIVE.  This engine
+                # does not track that state, so an open valve counts as
+                # active and a closed one or a non-valve does not.
+                holds = link.is_valve and not closed
+            else:                           # OPEN
+                holds = not closed
+            return holds if p.rel == "=" else not holds
         return _compare(link.setting, p.rel, float(p.value))
 
     def _holds(self, cr, t):

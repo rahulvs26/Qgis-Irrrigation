@@ -439,6 +439,53 @@ def test_start_clocktime():
             os.remove(p)
 
 
+def _rule_net(lines, valve_status=None):
+    """Small in-memory network with one valve V1 and one pipe P1."""
+    from core.rules import Rule, RuleEngine
+    net = Network()
+    net.add_node(Node("J1", C.EN_JUNCTION))
+    net.add_node(Node("J2", C.EN_JUNCTION))
+    valve = Link("V1", C.EN_PRV, 0, 1)
+    if valve_status is not None:
+        valve.init_status = valve_status
+    net.add_link(valve)
+    net.add_link(Link("P1", C.EN_PIPE, 0, 1))
+    net.rules = [Rule("1", lines)]
+    return net, RuleEngine(net)
+
+
+def test_rule_premises():
+    from core.model import EpanetError
+    from core.rules import Rule, CompiledRule
+
+    net, eng = _rule_net(["IF VALVE V1 STATUS IS ACTIVE",
+                          "THEN PIPE P1 STATUS IS CLOSED"])
+    check("STATUS ACTIVE matches an open valve",
+          eng.step(0) and net.get_link("P1").init_status == C.EN_CLOSED)
+
+    net, eng = _rule_net(["IF VALVE V1 STATUS IS ACTIVE",
+                          "THEN PIPE P1 STATUS IS CLOSED"],
+                         valve_status=C.EN_CLOSED)
+    check("STATUS ACTIVE is false for a closed valve", not eng.step(0))
+
+    net, eng = _rule_net(["IF VALVE V1 STATUS IS ACTIVE",
+                          "THEN PIPE P1 STATUS IS CLOSED"])
+    net.get_link("V1").type = C.EN_PIPE
+    check("STATUS ACTIVE is false for a pipe", not eng.step(0))
+
+    for word, premise in (("FILLTIME", "TANK T1 FILLTIME > 1"),
+                          ("DRAINTIME", "TANK T1 DRAINTIME > 1"),
+                          ("POWER", "PUMP PU1 POWER > 1")):
+        try:
+            CompiledRule(Rule("1", ["IF " + premise,
+                                    "THEN PIPE P1 STATUS IS CLOSED"]))
+            msg = ""
+        except EpanetError as exc:
+            msg = str(exc)
+        check("%s gives a clear message" % word,
+              word in msg and "not supported" in msg, msg)
+
+
 def main():
     test_options()
     test_steady_state()
@@ -451,6 +498,7 @@ def main():
     test_sectors()
     test_rules()
     test_start_clocktime()
+    test_rule_premises()
     print()
     if FAILS:
         print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))

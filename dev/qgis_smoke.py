@@ -513,6 +513,11 @@ def test_rules_dialog():
     dialog.textEdit.setPlainText("RULE 9\nTHEN PIPE P1 STATUS IS OPEN")
     check("bad rule is reported",
           bool(dialog._problem(dialog._collect())))
+    dialog.textEdit.setPlainText("RULE 9\nIF TANK T1 FILLTIME > 1\n"
+                                 "THEN PIPE P1 STATUS IS OPEN")
+    problem = dialog._problem(dialog._collect())
+    check("unsupported premise is explained",
+          "FILLTIME" in problem and "not supported" in problem, problem)
 
     project = HydraulicProject.__new__(HydraulicProject)
     project.patterns, project.curves = [], []
