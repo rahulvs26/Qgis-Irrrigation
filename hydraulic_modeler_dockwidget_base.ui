@@ -83,6 +83,13 @@
          </property>
         </widget>
        </item>
+       <item row="9" column="0" colspan="3">
+        <widget class="QPushButton" name="manageProjectsButton">
+         <property name="text">
+          <string>Manage projects...</string>
+         </property>
+        </widget>
+       </item>
        <item row="4" column="0" colspan="2">
         <widget class="QPushButton" name="openProjectButton">
          <property name="text">

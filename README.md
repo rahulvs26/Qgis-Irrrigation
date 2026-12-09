@@ -83,7 +83,7 @@ the map without leaving QGIS.
 - Create a project: directory, name, data format (GeoPackage / Shapefile /
   GeoJSON), CRS.
 - Reopen it later (with a recent-projects list), back it up as a ZIP, or clone
-  it.
+  it. A project manager lists every known project to open, back up or delete.
 - Patterns, curves, controls, demands and named **scenarios** are stored with
   the project and edited from dedicated dialogs.
 
@@ -94,8 +94,8 @@ the map without leaving QGIS.
 1. Install the plugin (see below) and open **Hydraulic Modeler** from the
    toolbar.
 2. In the **Project** group pick a directory, a name, a data format and the
-   CRS, then press **Create project**. Two layers are created and added to
-   QGIS.
+   CRS, then press **Create project**. The node and link layers are created
+   and added to QGIS (one layer per element type by default).
 3. Digitise your network, or press **Import INP** to load an EPANET model.
 4. Choose flow units, headloss formula and duration, then **Load from layers**
    and **Run analysis**.

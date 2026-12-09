@@ -1057,6 +1057,60 @@ def test_import_into_compact():
             os.environ[SETTINGS_ENV] = previous_settings
 
 
+def test_project_manager_dialog():
+    print("Project manager")
+    from hydraulic_modeler.project_manager_dialog import (
+        ProjectManagerDialog)
+
+    base = os.path.join(HERE, "_tmp_manager")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    try:
+        project = HydraulicProject(base, "managed", "gpkg",
+                                   crs="EPSG:32644")
+        project.create(add_to_qgis=False)
+        # release the layer handles so the directory can be deleted
+        project.node_layer = project.link_layer = None
+        gc.collect()
+
+        calls = []
+
+        def on_open(directory):
+            calls.append(("open", directory))
+            return "opened"
+
+        def on_backup(directory):
+            calls.append(("backup", directory))
+            return "backed up"
+
+        def on_delete(directory):
+            calls.append(("delete", directory))
+            shutil.rmtree(directory, ignore_errors=True)
+            return "deleted"
+
+        dialog = ProjectManagerDialog([base], on_open, on_backup, on_delete)
+        check("projects listed", dialog.projectList.count() == 1,
+              dialog.projectList.count())
+        check("item shows path",
+              base in dialog.projectList.item(0).text(),
+              dialog.projectList.item(0).text())
+        dialog.projectList.setCurrentRow(0)
+        check("open dispatched",
+              dialog.open_selected() and calls[-1] == ("open", base), calls)
+        check("backup dispatched",
+              dialog.backup_selected() and calls[-1] == ("backup", base),
+              calls)
+        check("delete dispatched",
+              dialog.delete_selected() and calls[-1] == ("delete", base),
+              calls)
+        check("entry removed after delete",
+              dialog.projectList.count() == 0, dialog.projectList.count())
+        check("status shown", dialog.statusLabel.text() == "deleted",
+              dialog.statusLabel.text())
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     test_dock_widget()
     test_layer_io()
@@ -1071,6 +1125,7 @@ def main():
     test_layer_set()
     test_import_into_layer_set()
     test_import_into_compact()
+    test_project_manager_dialog()
     app.exitQgis()
     print()
     if FAILS:

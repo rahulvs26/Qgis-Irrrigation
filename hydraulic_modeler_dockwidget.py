@@ -24,6 +24,7 @@
 
 import math
 import os
+import shutil
 import traceback
 
 from qgis.PyQt import QtGui, QtWidgets, uic
@@ -42,7 +43,7 @@ from .core.sectors import (classify_sectors, sector_summary,
 from .core.project import (HydraulicProject, FORMATS, DEFAULT_FORMAT,
                            SETTINGS_FILE, LAYER_MODE_SET, NODE_ROLES,
                            LINK_ROLES, ProjectError, recent_projects,
-                           remember_project)
+                           remember_project, forget_project)
 from .core.qgis_io import ModelIO
 from .element_dialog import ElementDialog
 from .core.theming import theme_results as apply_theme, apply_graduated
@@ -208,6 +209,7 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 (self.controlButton, self.edit_controls),
                 (self.rulesButton, self.edit_rules),
                 (self.scenarioButton, self.manage_scenarios),
+                (self.manageProjectsButton, self.manage_projects),
                 (self.editElementButton, self.edit_element),
                 (self.demandButton, self.edit_demands),
                 (self.crsButton, self.choose_crs),
@@ -639,6 +641,57 @@ class HydraulicModelerDockWidget(QtWidgets.QDockWidget, FORM_CLASS):
                 node.base_demand = units.from_display_flow(demand)
                 node.pattern = pattern or None
         self._log("Demands written to '%s'." % node_layer.name())
+        return True
+
+    def manage_projects(self, show=True):
+        """Open the project manager for the known project directories."""
+        from .project_manager_dialog import ProjectManagerDialog
+
+        def open_project(directory):
+            if self.open_project(directory=directory, ask=False):
+                return "Opened %s." % directory
+            return "Could not open %s." % directory
+
+        def backup_project(directory):
+            try:
+                project = HydraulicProject.load(directory)
+            except ProjectError as exc:
+                return str(exc)
+            suggested = os.path.join(
+                os.path.dirname(directory),
+                "%s_backup.zip" % project.name)
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save project backup", suggested, "Zip files (*.zip)")
+            if not path:
+                return "Backup cancelled."
+            try:
+                saved = project.backup(path)
+            except Exception as exc:
+                self._report_exception(exc)
+                return "Backup failed."
+            return "Backed up to %s" % saved
+
+        def delete_project(directory):
+            answer = QtWidgets.QMessageBox.question(
+                self, "Delete project",
+                "Delete this project directory and every file in it?\n\n"
+                "%s\n\nThis cannot be undone." % directory,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return "Delete cancelled."
+            try:
+                shutil.rmtree(directory)
+            except OSError as exc:
+                return "Could not delete: %s" % exc
+            forget_project(directory)
+            self.refresh_recent()
+            return "Deleted %s." % directory
+
+        dialog = ProjectManagerDialog(recent_projects(), open_project,
+                                      backup_project, delete_project, self)
+        if show:
+            dialog.exec_()
         return True
 
     def edit_controls(self, show=True):
