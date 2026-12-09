@@ -854,7 +854,7 @@ IMPORT_INP = """\
  R1  150
 
 [TANKS]
- T1  120  10  0  20  15  0
+ T1  120  10  0  20  15  0  VC
 
 [PIPES]
  P1  R1  J1  1000  12  120  0  Open
@@ -863,12 +863,16 @@ IMPORT_INP = """\
 
 [PUMPS]
  PU1  R1  J1  HEAD C1
+ PU2  R1  J2  POWER 25
 
 [VALVES]
  V1  J2  T1  8  PRV  40
 
 [CURVES]
  C1  100  150
+ VC  0   0
+ VC  10  500
+ VC  20  2000
 
 [PATTERNS]
  PX  1.0 2.0 0.5
@@ -900,23 +904,32 @@ def test_import_into_layer_set():
                                    layer_mode=LAYER_MODE_SET)
         project.create(add_to_qgis=False)
         nodes, links = project.import_inp(inp_path, add_to_qgis=False)
-        check("import counts", (nodes, links) == (4, 5), (nodes, links))
+        check("import counts", (nodes, links) == (4, 6), (nodes, links))
         counts = {role: project.layers[role].featureCount()
                   for role in project.layers}
         check("one feature per element type",
               counts == {"junctions": 2, "reservoirs": 1, "tanks": 1,
-                         "pipes": 3, "pumps": 1, "valves": 1}, counts)
+                         "pipes": 3, "pumps": 2, "valves": 1}, counts)
 
         net = project.model(duration=0)
-        check("model rebuilt", net.node_count == 4 and net.link_count == 5,
+        check("model rebuilt", net.node_count == 4 and net.link_count == 6,
               (net.node_count, net.link_count))
         check("tank diameter kept",
               abs(net.get_node("T1").tank_diam - 15.0) < 1e-9,
               net.get_node("T1").tank_diam)
+        check("tank level kept",
+              abs(net.get_node("T1").tank_level - 10.0) < 1e-9,
+              net.get_node("T1").tank_level)
+        check("tank volume curve kept",
+              getattr(net.get_node("T1").tank_volcurve, "id", None) == "VC",
+              net.get_node("T1").tank_volcurve)
         check("pump curve kept",
               getattr(net.get_link("PU1").curve, "id", None) == "C1",
               net.get_link("PU1").curve)
-        check("curve stored", len(net.curves) == 1, len(net.curves))
+        check("pump power kept",
+              abs(net.get_link("PU2").power - 25.0) < 1e-9,
+              net.get_link("PU2").power)
+        check("curve stored", len(net.curves) == 2, len(net.curves))
         check("pattern stored", net.get_pattern("PX") is not None)
         check("valve type kept",
               net.get_link("V1").type == C.EN_PRV, net.get_link("V1").type)
@@ -925,6 +938,60 @@ def test_import_into_layer_set():
               all(n.head == n.head for n in net.nodes))
         check("units follow the file", project.flow_units == C.EN_GPM,
               project.flow_units)
+    finally:
+        project = None
+        QgsProject.instance().removeAllMapLayers()
+        gc.collect()
+        shutil.rmtree(base, ignore_errors=True)
+        if previous_settings is None:
+            os.environ.pop(SETTINGS_ENV, None)
+        else:
+            os.environ[SETTINGS_ENV] = previous_settings
+
+
+def test_import_into_compact():
+    print("INP import into compact layers")
+    base = os.path.join(HERE, "_tmp_import_compact")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base)
+    inp_path = os.path.join(base, "source.inp")
+    with open(inp_path, "w", encoding="utf-8") as fh:
+        fh.write(IMPORT_INP)
+    previous_settings = os.environ.get(SETTINGS_ENV)
+    os.environ[SETTINGS_ENV] = os.path.join(base, "state.json")
+    try:
+        project = HydraulicProject(os.path.join(base, "proj"), "imp", "gpkg",
+                                   crs="EPSG:32644", flow_units=C.EN_GPM,
+                                   headloss=C.EN_HW)
+        project.create(add_to_qgis=False)
+        nodes, links = project.import_inp(inp_path, add_to_qgis=False)
+        check("compact import counts", (nodes, links) == (4, 6),
+              (nodes, links))
+        tank = [f for f in project.node_layer.getFeatures()
+                if f["id"] == "T1"][0]
+        check("compact tank init level",
+              abs(tank["init_level"] - 10.0) < 1e-9, tank["init_level"])
+        check("compact tank min level",
+              abs(tank["min_level"] - 0.0) < 1e-9, tank["min_level"])
+        check("compact tank max level",
+              abs(tank["max_level"] - 20.0) < 1e-9, tank["max_level"])
+        check("compact tank diameter",
+              abs(tank["diameter"] - 15.0 * 12.0) < 1e-9, tank["diameter"])
+        check("compact tank volume curve", tank["vol_curve"] == "VC",
+              tank["vol_curve"])
+        pump = [f for f in project.link_layer.getFeatures()
+                if f["id"] == "PU2"][0]
+        check("compact pump power", abs(pump["power"] - 25.0) < 1e-9,
+              pump["power"])
+
+        net = project.model(duration=0)
+        check("compact tank volume curve kept",
+              getattr(net.get_node("T1").tank_volcurve, "id", None) == "VC",
+              net.get_node("T1").tank_volcurve)
+        check("compact pump power kept",
+              abs(net.get_link("PU2").power - 25.0) < 1e-9,
+              net.get_link("PU2").power)
     finally:
         project = None
         QgsProject.instance().removeAllMapLayers()
@@ -949,6 +1016,7 @@ def main():
     test_scenarios()
     test_layer_set()
     test_import_into_layer_set()
+    test_import_into_compact()
     app.exitQgis()
     print()
     if FAILS:

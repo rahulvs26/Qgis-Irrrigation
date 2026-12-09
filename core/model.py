@@ -197,6 +197,15 @@ class Link(object):
         return self.type == C.EN_CVPIPE or (
             self.is_pump and self.curve is not None)
 
+    @property
+    def power(self):
+        """Pump power from the INP POWER parameter (0 when not given)."""
+        return self._power
+
+    @power.setter
+    def power(self, value):
+        self._power = float(value or 0.0)
+
     def __repr__(self):
         return "<Link %s %s>" % (self.id, C.LINK_TYPE_NAMES.get(self.type))
 

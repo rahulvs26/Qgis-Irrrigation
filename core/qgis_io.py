@@ -36,6 +36,7 @@ NODE_ALIASES = {
     "max_level": ("max_level", "tank_maxlevel", "maxlevel"),
     "tank_diameter": ("tank_diameter", "diameter", "dia"),
     "min_volume": ("min_volume", "minvol", "tank_minvol"),
+    "vol_curve": ("vol_curve", "volume_curve", "tank_volcurve", "volcurve"),
 }
 
 LINK_ALIASES = {
@@ -52,6 +53,7 @@ LINK_ALIASES = {
     "status": ("status", "init_status", "initial_status"),
     "setting": ("setting", "speed", "valve_setting"),
     "curve": ("curve", "curve_id", "head_curve"),
+    "power": ("power", "pump_power", "kw", "horsepower"),
 }
 
 # Link fields worth storing in a scenario.
@@ -291,6 +293,9 @@ class ModelIO(object):
                 node.tank_minvol = _to_internal(
                     _as_float(_raw(feat, fields.get("min_volume")), 0.0),
                     u.volume)
+                vol_curve = _raw(feat, fields.get("vol_curve"))
+                node.tank_volcurve = str(vol_curve).strip() if vol_curve \
+                    else None
             net.add_node(node)
             seen[nid] = node
 
@@ -353,6 +358,7 @@ class ModelIO(object):
                 link.init_status = C.EN_CLOSED if closed else C.EN_OPEN
             setting = _as_float(_raw(feat, fields.get("setting")), 1.0)
             link.setting = setting
+            link.power = _as_float(_raw(feat, fields.get("power")), 0.0)
             if ltype in (C.EN_PRV, C.EN_PSV, C.EN_TCV):
                 link.diameter = link.diameter or 12.0
             if geom is not None:

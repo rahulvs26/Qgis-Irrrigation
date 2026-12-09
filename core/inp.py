@@ -455,7 +455,7 @@ class InpReader(object):
                 link.init_setting = 1.0
                 link.setting = 1.0
             if "POWER" in params:
-                link._power = _as_float(params["POWER"])
+                link.power = _as_float(params["POWER"])
             net.add_link(link)
 
     def _read_valves(self, rows):
@@ -787,15 +787,18 @@ class InpWriter(object):
         if tanks:
             L.append("[TANKS]")
             L.append(";ID              \tElevation   \tInitLevel   "
-                     "\tMinLevel    \tMaxLevel    \tDiameter    \tMinVol")
+                     "\tMinLevel    \tMaxLevel    \tDiameter    \tMinVol"
+                     "\tVolCurve")
             for n in tanks:
+                vol_curve = self._curve_id(n.tank_volcurve)
                 L.append("%-16s\t%12.4f\t%12.4f\t%12.4f\t%12.4f\t%12.4f"
-                         "\t%12.4f" % (
+                         "\t%12.4f%s" % (
                              n.id, n.elev * u.head, n.tank_level * u.head,
                              n.tank_minlevel * u.head,
                              n.tank_maxlevel * u.head,
                              n.tank_diam * u.length,
-                             n.tank_minvol * u.volume))
+                             n.tank_minvol * u.volume,
+                             ("\t%s" % vol_curve) if vol_curve else ""))
             L.append("")
 
         L.append("[PIPES]")
@@ -822,6 +825,8 @@ class InpWriter(object):
                 params = []
                 if l.curve is not None:
                     params.append("HEAD %s" % self._curve_id(l.curve))
+                if l.power:
+                    params.append("POWER %.4f" % l.power)
                 params.append("SPEED %.4f" % (l.init_setting or 1.0))
                 L.append("%-16s\t%-16s\t%-16s\t%s" % (
                     l.id, net.nodes[l.n1].id, net.nodes[l.n2].id,

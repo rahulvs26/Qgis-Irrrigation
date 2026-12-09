@@ -27,6 +27,13 @@ NODE_FIELDS = (
     ("demand", QVariant.Double),
     ("pattern", QVariant.String),
     ("emitter", QVariant.Double),
+    # tank attributes (NULL for junctions and reservoirs)
+    ("init_level", QVariant.Double),
+    ("min_level", QVariant.Double),
+    ("max_level", QVariant.Double),
+    ("diameter", QVariant.Double),
+    ("min_volume", QVariant.Double),
+    ("vol_curve", QVariant.String),
 )
 
 LINK_FIELDS = (
@@ -40,6 +47,7 @@ LINK_FIELDS = (
     ("type", QVariant.String),
     ("status", QVariant.String),
     ("setting", QVariant.Double),
+    ("power", QVariant.Double),
 )
 
 FORMATS = {
@@ -66,7 +74,8 @@ TANK_FIELDS = (
     ("id", QVariant.String), ("elevation", QVariant.Double),
     ("init_level", QVariant.Double), ("min_level", QVariant.Double),
     ("max_level", QVariant.Double), ("diameter", QVariant.Double),
-    ("min_volume", QVariant.Double), ("pattern", QVariant.String),
+    ("min_volume", QVariant.Double), ("vol_curve", QVariant.String),
+    ("pattern", QVariant.String),
 )
 PIPE_FIELDS = (
     ("id", QVariant.String), ("from_node", QVariant.String),
@@ -77,7 +86,8 @@ PIPE_FIELDS = (
 PUMP_FIELDS = (
     ("id", QVariant.String), ("from_node", QVariant.String),
     ("to_node", QVariant.String), ("curve", QVariant.String),
-    ("speed", QVariant.Double), ("status", QVariant.String),
+    ("power", QVariant.Double), ("speed", QVariant.Double),
+    ("status", QVariant.String),
 )
 VALVE_FIELDS = (
     ("id", QVariant.String), ("from_node", QVariant.String),
@@ -365,6 +375,15 @@ class HydraulicProject(object):
                         "Pump '%s' uses curve '%s', which is not defined."
                         % (link.id, link.curve))
                 link.curve = curve
+        # the same for a tank's volume curve
+        for node in net.nodes:
+            if node.is_tank and isinstance(node.tank_volcurve, str):
+                curve = net.get_curve(node.tank_volcurve)
+                if curve is None:
+                    raise ProjectError(
+                        "Tank '%s' uses volume curve '%s', which is not "
+                        "defined." % (node.id, node.tank_volcurve))
+                node.tank_volcurve = curve
         for control in self.controls:
             net.controls.append(control)
         net.rules = [Rule(r.id, r.lines) for r in self.rules]
@@ -418,6 +437,8 @@ class HydraulicProject(object):
                 "pattern": node.pattern or "",
                 "emitter": node.emitter,
             }
+            if node.is_tank:
+                values.update(_tank_values(node, units))
             geometry = None
             if node.x or node.y:
                 geometry = QgsGeometry.fromWkt(
@@ -441,6 +462,7 @@ class HydraulicProject(object):
                 else "Closed",
                 "setting": (link.init_setting if link.init_setting
                             is not None else link.setting),
+                "power": link.power,
             }
             geometry = None
             if (start.x or start.y) and (end.x or end.y):
@@ -481,13 +503,9 @@ class HydraulicProject(object):
                 values = {
                     "id": node.id,
                     "elevation": node.elev * units.elev,
-                    "init_level": node.tank_level * units.head,
-                    "min_level": node.tank_minlevel * units.head,
-                    "max_level": node.tank_maxlevel * units.head,
-                    "diameter": node.tank_diam * units.diam,
-                    "min_volume": node.tank_minvol * units.volume,
                     "pattern": node.pattern or "",
                 }
+                values.update(_tank_values(node, units))
             else:
                 role = "junctions"
                 values = {
@@ -519,7 +537,7 @@ class HydraulicProject(object):
                 role = "pumps"
                 curve_id = getattr(link.curve, "id", link.curve)
                 values = dict(common, curve=curve_id or "",
-                              speed=link.setting)
+                              power=link.power, speed=link.setting)
             elif link.type in (C.EN_PRV, C.EN_PSV, C.EN_PBV, C.EN_FCV,
                                C.EN_TCV, C.EN_GPV):
                 role = "valves"
@@ -817,6 +835,19 @@ def _node_type_name(node):
     if node.is_tank:
         return "tank"
     return "junction"
+
+
+def _tank_values(node, units):
+    """Tank attributes in display units, shared by both import paths."""
+    return {
+        "init_level": node.tank_level * units.head,
+        "min_level": node.tank_minlevel * units.head,
+        "max_level": node.tank_maxlevel * units.head,
+        "diameter": node.tank_diam * units.diam,
+        "min_volume": node.tank_minvol * units.volume,
+        "vol_curve": getattr(node.tank_volcurve, "id",
+                             node.tank_volcurve) or "",
+    }
 
 
 def _control_to_dict(control):

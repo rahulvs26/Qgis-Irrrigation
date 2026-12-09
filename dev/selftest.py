@@ -227,6 +227,59 @@ def test_tank_volume_curve():
           solver._tank_level(t, 1250.0))
 
 
+POWER_INP = """\
+[JUNCTIONS]
+ J1  100  50
+
+[RESERVOIRS]
+ R1  150
+
+[TANKS]
+ T1  100  10  0  20  30  0  VC
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  J1  T1   800  10  120  0  Open
+
+[PUMPS]
+ PU1  R1  J1  POWER 50
+
+[CURVES]
+ VC  0   0
+ VC  10  1000
+ VC  20  4000
+
+[OPTIONS]
+ UNITS                GPM
+ HEADLOSS             H-W
+"""
+
+
+def test_power_and_volume_curve_roundtrip():
+    print("Pump power and tank volume curve")
+    path = _write_temp(POWER_INP, "_selftest_power.inp")
+    out = _write_temp("", "_selftest_power_out.inp")
+    try:
+        net = read_inp(path)
+        check("pump power read", approx(net.get_link("PU1").power, 50.0),
+              net.get_link("PU1").power)
+        vol = net.get_node("T1").tank_volcurve
+        check("tank volume curve read",
+              vol is not None and len(vol.points) == 3, vol)
+        write_inp(net, out)
+        again = read_inp(out)
+        check("pump power survives an INP round trip",
+              approx(again.get_link("PU1").power, 50.0),
+              again.get_link("PU1").power)
+        vol = again.get_node("T1").tank_volcurve
+        check("tank volume curve survives an INP round trip",
+              vol is not None and len(vol.points) == 3, vol)
+    finally:
+        for p in (path, out):
+            if p and os.path.exists(p):
+                os.remove(p)
+
+
 def test_period_browser():
     print("Period results")
     net = read_inp(os.path.join(HERE, "net3.inp"))
@@ -493,6 +546,7 @@ def main():
     test_roundtrip()
     test_toolkit()
     test_tank_volume_curve()
+    test_power_and_volume_curve_roundtrip()
     test_period_browser()
     test_validation()
     test_sectors()
