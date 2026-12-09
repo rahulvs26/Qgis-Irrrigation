@@ -279,6 +279,7 @@ class Times(object):
         self.pattern_start = 0
         self.report_step = 3600
         self.report_start = 0
+        self.start_clocktime = 0      # clock time at t=0 (START CLOCKTIME)
         self.rule_step = 360
         self.statistic = C.EN_SERIES
         self.periods = 1

@@ -279,9 +279,9 @@ class RuleEngine(object):
             if p.attr == "TIME":
                 left = float(t)
             elif p.attr == "CLOCKTIME":
-                left = float((t + net.times.report_start) % 86400)
-                # report_start is not the clock start; EPANET uses
-                # start_clocktime which this model keeps as 0
+                # EPANET's clock time is the simulation start clock plus
+                # the elapsed time, wrapped at midnight.
+                left = float((t + net.times.start_clocktime) % 86400)
             else:
                 left = float(int(t // 86400) + 1)
             right = float(p.value) if p.attr == "DAY" else _clock(p.value)

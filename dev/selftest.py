@@ -1,4 +1,4 @@
-﻿"""Self-contained checks for the hydraulic engine (no QGIS required).
+"""Self-contained checks for the hydraulic engine (no QGIS required).
 
 Run with any Python that has numpy::
 
@@ -385,6 +385,60 @@ def test_rules():
             os.remove(p)
 
 
+CLOCK_INP = """\
+[JUNCTIONS]
+ J1  100  50
+
+[RESERVOIRS]
+ R1  150
+
+[PIPES]
+ P1  R1  J1  1000  12  120  0  Open
+ P2  R1  J1   800  10  120  0  Open
+
+[RULES]
+RULE 1
+IF SYSTEM CLOCKTIME >= 2:00
+THEN PIPE P2 STATUS IS CLOSED
+ELSE PIPE P2 STATUS IS OPEN
+
+[OPTIONS]
+ UNITS                GPM
+ HEADLOSS             H-W
+
+[TIMES]
+ DURATION             4:00
+ HYDRAULIC TIMESTEP   1:00
+ START CLOCKTIME      11:00 PM
+"""
+
+
+def test_start_clocktime():
+    """Rules CLOCKTIME must follow START CLOCKTIME, not the report start."""
+    path = _write_temp(CLOCK_INP, "_selftest_clock.inp")
+    net = read_inp(path)
+    check("start clocktime is read",
+          net.times.start_clocktime == 23 * 3600,
+          net.times.start_clocktime)
+    check("start clocktime leaves the pattern start alone",
+          net.times.pattern_start == 0, net.times.pattern_start)
+    HydraulicSolver(net).run_extended()
+    p2 = net.get_link("P2").index
+    q = [abs(p["link_flow"][p2]) for p in net.periods]
+    # 11 PM + 0:00 is past 2:00, so the rule closes P2 in the first period.
+    check("rule clocktime uses the start clock", q[0] < 1e-9, q)
+    check("rule clocktime reopens P2 after midnight", q[1] > 1e-6, q)
+    out = _write_temp("", "_selftest_clock_out.inp")
+    write_inp(net, out)
+    again = read_inp(out)
+    check("start clocktime survives an INP round trip",
+          again.times.start_clocktime == 23 * 3600,
+          again.times.start_clocktime)
+    for p in (path, out):
+        if p and os.path.exists(p):
+            os.remove(p)
+
+
 def main():
     test_options()
     test_steady_state()
@@ -396,6 +450,7 @@ def main():
     test_validation()
     test_sectors()
     test_rules()
+    test_start_clocktime()
     print()
     if FAILS:
         print("%d check(s) FAILED: %s" % (len(FAILS), ", ".join(FAILS)))

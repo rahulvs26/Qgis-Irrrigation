@@ -74,20 +74,35 @@ def _parse_multiplier(tok, default=1.0):
 
 
 def clock_to_seconds(tok):
-    """Convert ``H:MM`` / ``H:MM:SS`` / ``decimal hours`` to seconds."""
+    """Convert ``H:MM`` / ``H:MM:SS`` / ``decimal hours`` to seconds.
+
+    A trailing ``AM`` or ``PM`` is honoured, as EPANET allows it for clock
+    times such as ``START CLOCKTIME 11:00 PM``.
+    """
     if not tok:
         return 0
-    if ":" in tok:
-        parts = tok.split(":")
+    s = str(tok).strip().upper()
+    pm = s.endswith("PM")
+    am = s.endswith("AM")
+    if pm or am:
+        s = s[:-2].strip()
+    if ":" in s:
+        parts = s.split(":")
         try:
             vals = [float(p) for p in parts]
         except ValueError:
             return 0
         while len(vals) < 3:
             vals.append(0.0)
-        h, m, s = vals[0], vals[1], vals[2]
-        return int(round(h * 3600 + m * 60 + s))
-    return int(round(_as_float(tok) * 3600))
+        h, m, sec = vals[0], vals[1], vals[2]
+        secs = h * 3600 + m * 60 + sec
+    else:
+        secs = _as_float(s) * 3600
+    if pm and secs < 12 * 3600:
+        secs += 12 * 3600
+    if am and secs >= 12 * 3600:
+        secs -= 12 * 3600
+    return int(round(secs))
 
 
 def seconds_to_clock(sec):
@@ -231,12 +246,21 @@ class InpReader(object):
 
     def _read_times(self, rows):
         t = self.net.times
+        # Keys are one or two words; the value may itself be two tokens
+        # ("11:00 PM").
+        two_word = ("HYDRAULIC TIMESTEP", "QUALITY TIMESTEP",
+                    "PATTERN TIMESTEP", "PATTERN START", "REPORT TIMESTEP",
+                    "REPORT START", "RULE TIMESTEP", "START CLOCKTIME")
         for _ln, line in rows:
             tok = _tokens(line)
             if len(tok) < 2:
                 continue
             key = tok[0].upper()
-            val = tok[1]
+            if len(tok) > 2 and (key + " " + tok[1].upper()) in two_word:
+                key = key + " " + tok[1].upper()
+                val = " ".join(tok[2:])
+            else:
+                val = " ".join(tok[1:])
             if key == "DURATION":
                 t.duration = clock_to_seconds(val)
             elif key == "HYDRAULIC TIMESTEP":
@@ -254,7 +278,7 @@ class InpReader(object):
             elif key == "RULE TIMESTEP":
                 t.rule_step = clock_to_seconds(val) or 360
             elif key == "START CLOCKTIME":
-                t.pattern_start = clock_to_seconds(val)
+                t.start_clocktime = clock_to_seconds(val)
             elif key == "STATISTIC":
                 t.statistic = {"NONE": C.EN_SERIES, "SERIES": C.EN_SERIES,
                                "AVERAGE": C.EN_AVERAGE,
@@ -912,6 +936,7 @@ class InpWriter(object):
         L.append(" REPORT TIMESTEP     %s" % seconds_to_clock(ts.report_step))
         L.append(" REPORT START        %s" % seconds_to_clock(ts.report_start))
         L.append(" RULE TIMESTEP       %s" % seconds_to_clock(ts.rule_step))
+        L.append(" START CLOCKTIME     %s" % seconds_to_clock(ts.start_clocktime))
         L.append("")
 
         coords = [n for n in net.nodes if n.x or n.y]

@@ -601,7 +601,7 @@ class HydraulicSolver(object):
             if c.ctype == C.EN_TIMER:
                 active = t >= c.time
             elif c.ctype == C.EN_TIMEOFDAY:
-                active = (t + net.times.report_start) % 86400 >= c.time
+                active = (t + net.times.start_clocktime) % 86400 >= c.time
             else:
                 node = net.get_node(c.node)
                 if node is None:

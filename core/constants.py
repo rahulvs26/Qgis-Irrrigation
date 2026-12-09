@@ -92,6 +92,7 @@ EN_REPORTSTART = 6
 EN_RULESTEP = 7
 EN_STATISTIC = 8
 EN_PERIODS = 9
+EN_STARTTIME = 10
 
 # --- object counts --------------------------------------------------------
 EN_NODECOUNT = 0

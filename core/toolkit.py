@@ -221,6 +221,8 @@ class EpanetToolkit(object):
             times.report_start = value
         elif param == C.EN_STATISTIC:
             times.statistic = value
+        elif param == C.EN_STARTTIME:
+            times.start_clocktime = value % 86400
         return EN_SUCCESS
 
     @_wrap
@@ -235,6 +237,7 @@ class EpanetToolkit(object):
             C.EN_REPORTSTEP: times.report_step,
             C.EN_REPORTSTART: times.report_start,
             C.EN_STATISTIC: times.statistic,
+            C.EN_STARTTIME: times.start_clocktime,
             C.EN_PERIODS: len(getattr(self._net, "periods", [])),
         }
         if param not in table:
